@@ -211,7 +211,7 @@ test("public forms provide accessible controls and private preference recovery",
       await page.getByRole("button",{name:"Send inquiry"}).click();
       await expect(page.getByRole("button",{name:"Submitting…"})).toBeDisabled();
       release();
-      await expect(page.getByRole("alert")).toContainText("Please wait and try again.");
+      await expect(page.getByRole("alert").filter({hasText:"Please wait and try again."})).toBeVisible();
       await expect(page.getByLabel("Your name")).toHaveValue("Synthetic visitor");
       await expect(page.getByRole("button",{name:"Send inquiry"})).toBeEnabled();
       await screenshot(page,"inquiry-error-"+width);

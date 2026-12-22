@@ -149,7 +149,11 @@ try {
   const excluded = await person("excluded", [branchTag], false);
   const segment = await record({ action: "segment.save", name: "Test segment " + prefix, filter: { tags: [branchTag], status: null } });
   const broadcast = await record({ action: "broadcast.save", name: "Test broadcast " + prefix, segmentId: segment, templateId });
-  const request = { id: broadcast, scheduledAt: null };
+  // Exercise audience approval inside a full future sending window regardless of test time.
+  const schedule = new Date(date);
+  schedule.setUTCDate(schedule.getUTCDate()+3);
+  schedule.setUTCHours(18,0,0,0);
+  const request = { id: broadcast, scheduledAt: schedule.toISOString() };
   const before = await action({ action: "broadcast.preview", ...request }) as { total: number; previewToken: string };
   assert.equal(before.total, 1);
   await action({ action: "contact.consent", id: excluded, optedIn: true, source: "Synthetic fixture", effectiveOn: dateISO(date) });

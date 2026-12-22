@@ -260,6 +260,83 @@ try {
   await planWork(new Date(Date.now()+100));
   assert.deepEqual((await db`select contact_id from crm.enrollments where journey_id=${taggedJourney}`).map((row)=>row.contact_id),[confirmedContact.id]);
 
+  const laterTag = "withdrawn-tag-" + suffix;
+  const laterJourney = getId(await invoke({action:"journey.save",name:"Property tag withdrawal",
+    graph:{...graph,trigger:{kind:"tag.added",value:laterTag}}}));
+  await invoke({action:"journey.publish",id:laterJourney},new Date());
+  await invoke({action:"contact.bulk",ids:[confirmedContact.id],change:{kind:"tags",tags:[laterTag]}},new Date());
+  await updatePreference(makeToken({purpose:"unsubscribe",contactId:confirmedContact.id,email:optedAlready,issuedAt:Date.now()}),"unsubscribe");
+  await submitInquiry({...input,email:optedAlready,propertySlug:undefined,receipt:false,optIn:true,submissionId:randomUUID()},null,new Date());
+  await confirm(optedAlready);
+  await planWork(new Date(Date.now()+100));
+  assert.equal((await db`select count(*)::int as total from crm.enrollments where journey_id=${laterJourney}`)[0].total,0);
+
+  for (const kind of ["receipt","confirmation","repeat-receipt"] as const) {
+    const reviewedFirst = address("review-before-"+kind);
+    if (kind !== "confirmation") {
+      await db`insert into crm.contacts (name,email,opted_in) values ('Reviewed before receipt',${reviewedFirst},true)`;
+    }
+    await submitInquiry({...input,email:reviewedFirst,receipt:kind==="receipt",optIn:kind==="confirmation",submissionId:randomUUID()},null,new Date());
+    const [record] = await db`select id,contact_id from crm.inquiries where original_email=${reviewedFirst}`;
+    await invoke({action:"lead.verifyProperty",id:record.id,evidence:"Synthetic manager review before mailbox proof"},new Date(),manager);
+    assert.equal((await db`select count(*)::int as total from crm.events where contact_id=${record.contact_id} and kind='property.received'`)[0].total,0);
+    if (kind === "repeat-receipt") await submitInquiry({...input,email:reviewedFirst,receipt:true,submissionId:randomUUID()},null,new Date());
+    const link = await mailToken(reviewedFirst,kind==="confirmation" ? "confirmation" : "receipt");
+    const purpose = kind === "confirmation" ? "confirm" : "property";
+    await Promise.all([updatePreference(link,purpose),updatePreference(link,purpose)]);
+    const [proof] = await db`select i.property_evidence,i.property_verified_by,i.property_email_verified_at is not null as email_proved,c.opted_in
+      from crm.inquiries i join crm.contacts c on c.id=i.contact_id where i.id=${record.id}`;
+    assert.deepEqual(proof,{property_evidence:"email",property_verified_by:null,email_proved:true,opted_in:true});
+    assert.equal((await db`select count(*)::int as total from crm.activity where contact_id=${record.contact_id} and title='Property association verified'`)[0].total,1);
+    assert.equal((await db`select count(*)::int as total from crm.events where contact_id=${record.contact_id} and kind='property.received'`)[0].total,1);
+    await planWork(new Date(Date.now()+100));
+    assert.equal((await db`select count(*)::int as total from crm.enrollments where contact_id=${record.contact_id} and journey_id=${auto}`)[0].total,1);
+  }
+
+  const changeContact = (id:string,email:string,status:"lead"|"archived"="lead") => invoke({action:"contact.save",
+    contact:{id,name:"Synthetic proof fixture",email,phone:"",companyId:null,status,tags:[]}},new Date());
+  const reviewedAfter = address("review-after-mailbox");
+  await submitInquiry({...input,email:reviewedAfter,receipt:true,submissionId:randomUUID()},null,new Date());
+  const earlierProof = await mailToken(reviewedAfter,"receipt");
+  await updatePreference(earlierProof,"property");
+  const [earlierInquiry] = await db`select id,contact_id from crm.inquiries where original_email=${reviewedAfter}`;
+  await changeContact(earlierInquiry.contact_id,address("review-after-mailbox-temporary"));
+  await invoke({action:"lead.verifyProperty",id:earlierInquiry.id,evidence:"Synthetic review after address change"},new Date(),manager);
+  await changeContact(earlierInquiry.contact_id,reviewedAfter);
+  await invoke({action:"contact.consent",id:earlierInquiry.contact_id,optedIn:true,source:"Synthetic permission after review",effectiveOn:proofDate},new Date());
+  await updatePreference(earlierProof,"property");
+  assert.deepEqual((await db`select property_evidence,property_email_verified_at is not null as email_proved from crm.inquiries where id=${earlierInquiry.id}`)[0],
+    {property_evidence:"manager",email_proved:true});
+  assert.equal((await db`select count(*)::int as total from crm.events where contact_id=${earlierInquiry.contact_id} and kind='property.received'`)[0].total,0);
+
+  const reusedEmail = address("reassigned");
+  await optInVisit(reusedEmail,slug);
+  const priorLink = await mailToken(reusedEmail,"confirmation");
+  const [{id:originalContact}] = await db`select id from crm.contacts where email=${reusedEmail}`;
+  await changeContact(originalContact,address("reassigned-temporary"));
+  const otherContact = getId(await invoke({action:"contact.save",contact:{name:"Temporary recipient",email:reusedEmail,
+    phone:"",companyId:null,status:"lead",tags:[]}},new Date()));
+  await invoke({action:"contact.consent",id:otherContact,optedIn:false,source:"Synthetic address withdrawal",effectiveOn:proofDate},new Date());
+  await changeContact(otherContact,address("reassigned-other"));
+  await changeContact(originalContact,reusedEmail);
+  await assert.rejects(updatePreference(priorLink,"confirm"),/expired/);
+  assert.equal((await db`select opted_in from crm.contacts where id=${originalContact}`)[0].opted_in,false);
+  assert.equal((await db`select property_evidence from crm.inquiries where contact_id=${originalContact}`)[0].property_evidence,"reported");
+
+  for (const failure of ["archived","suppressed","missing-inquiry"] as const) {
+    const blockedEmail = address("combined-"+failure);
+    await optInVisit(blockedEmail,slug);
+    const link = await mailToken(blockedEmail,"confirmation");
+    const details = readToken(link,"confirm");
+    const blockedId = details.contactId!;
+    await invoke({action:"contact.consent",id:blockedId,optedIn:true,source:"Synthetic permission",effectiveOn:proofDate},new Date());
+    if (failure === "archived") await changeContact(blockedId,blockedEmail,"archived");
+    if (failure === "suppressed") await db`insert into crm.suppression (email,reason) values (${blockedEmail},'bounced')`;
+    const rejectedLink = failure === "missing-inquiry" ? makeToken({...details,inquiryId:randomUUID()}) : link;
+    await assert.rejects(updatePreference(rejectedLink,"confirm"),/invalid or expired/);
+    assert.equal((await db`select property_evidence from crm.inquiries where id=${details.inquiryId!}`)[0].property_evidence,"reported");
+  }
+
   const changedEmail = address("old-address");
   await submitInquiry({...input,email:changedEmail,propertySlug:otherSlug,receipt:true,submissionId:randomUUID()},null,new Date());
   const staleProof = await mailToken(changedEmail,"receipt");
@@ -287,7 +364,7 @@ try {
     /suppressed/);
 
   const sharedNetwork = "192.0.2.10";
-  const rateTime = new Date(Math.floor(Date.now()/600_000)*600_000);
+  const rateTime = new Date(Math.floor((Date.now()+3_600_000)/600_000)*600_000);
   for (let n=0; n<40; n++) {
     await submitInquiry({...input,receipt:false,submissionId:randomUUID(),propertySlug:otherSlug,email:address("network-"+n)},sharedNetwork,rateTime);
   }
@@ -330,8 +407,39 @@ try {
   const uncertain = await claimMessage(beforeExpiry);
   assert.equal(uncertain?.recipient,uncertainEmail);
   await finishMessage(uncertain!,{state:"retry",note:"Synthetic uncertain outcome."},beforeExpiry);
+  await updatePreference(makeToken({purpose:"unsubscribe",contactId:uncertain!.contact_id!,email:uncertainEmail,issuedAt:Date.now()}),"unsubscribe");
   assert.equal(await claimMessage(new Date("2031-05-22T00:00:00Z")),null);
   assert.deepEqual((await db`select state,attempts from crm.outbox where recipient=${uncertainEmail}`)[0],{state:"review",attempts:1});
+  const boundaryEmail = address("dispatch-boundary");
+  const boundaryStart = new Date("2031-05-24T00:00:00Z");
+  const boundaryEnd = new Date("2031-05-26T00:00:00Z");
+  await submitInquiry({...input,email:boundaryEmail,propertySlug:undefined,receipt:false,optIn:true,submissionId:randomUUID()},null,boundaryStart);
+  const boundary = await claimMessage(new Date(boundaryEnd.getTime()-1));
+  assert.equal(boundary?.recipient,boundaryEmail);
+  const expired = await deliver(boundary!,boundaryEnd);
+  assert.equal(expired.state,"expired");
+  await finishMessage(boundary!,expired,boundaryEnd);
+  assert.deepEqual((await db`select state,attempts,first_attempt_at from crm.outbox where id=${boundary!.id}`)[0],
+    {state:"cancelled",attempts:0,first_attempt_at:null});
+  assert.equal((await db`select count(*)::int as total from crm.email_slots where message_id=${boundary!.id}`)[0].total,0);
+  for (const [issuedAt,initialAttempt,cutoff] of [
+    ["2031-05-27T01:00:00Z","2031-05-28T23:50:00Z","2031-05-29T01:00:00Z"],
+    ["2031-05-30T12:00:00Z","2031-06-01T11:50:00Z","2031-06-01T12:00:00Z"],
+  ]) {
+    const email=address("retry-boundary-"+issuedAt.slice(8,10));
+    await submitInquiry({...input,email,propertySlug:undefined,receipt:false,optIn:true,submissionId:randomUUID()},null,new Date(issuedAt));
+    const first = await claimMessage(new Date(initialAttempt));
+    assert.equal(first?.recipient,email);
+    await finishMessage(first!,{state:"retry",note:"Synthetic uncertain outcome."},new Date(initialAttempt));
+    const retry = await claimMessage(new Date(new Date(cutoff).getTime()-1));
+    assert.equal(retry?.id,first?.id);
+    const result = await deliver(retry!,new Date(cutoff));
+    assert.equal(result.state,"expired");
+    await finishMessage(retry!,result,new Date(cutoff));
+    assert.deepEqual((await db`select state,attempts,first_attempt_at from crm.outbox where id=${first!.id}`)[0],
+      {state:"review",attempts:1,first_attempt_at:new Date(initialAttempt)});
+    assert.deepEqual((await db`select day::text as day from crm.email_slots where message_id=${first!.id}`).map(row=>row.day),[quotaDay(new Date(initialAttempt))]);
+  }
   console.log("Verified immutable link expiry across full quota days and uncertain attempts.");
   const tag = "quota-" + suffix;
   await db`insert into crm.contacts (name,email,opted_in,tags)
@@ -419,6 +527,16 @@ try {
   await invoke({action:"outbox.resolve",id:oldest.id,providerId:null},now,manager);
   assert.deepEqual((await db`select state,attempts,provider_id from crm.outbox where id=${oldest.id}`)[0],{state:"failed",attempts:1,provider_id:null});
   assert.equal((await invoke({...reviewRequest,page:2},now,manager) as typeof reviews).page,1);
+  const recordedProvider = randomUUID();
+  const providerDate = new Date("2000-01-01T00:00:00Z");
+  const [attributed] = await db`insert into crm.outbox (kind,recipient,payload,state,provider_id,accepted_at,first_attempt_at,attempts)
+    values ('test',${address("attributed-review")},jsonb_build_object('subject','Synthetic provider outcome'),'review',
+      ${recordedProvider},${providerDate},${providerDate},1) returning id`;
+  await assert.rejects(invoke({action:"outbox.resolve",id:attributed.id,providerId:randomUUID()},now,manager),/provider ID already recorded/);
+  await assert.rejects(invoke({action:"outbox.resolve",id:attributed.id,providerId:null},now,manager),/acceptance is already recorded/);
+  await invoke({action:"outbox.resolve",id:attributed.id,providerId:recordedProvider},now,manager);
+  assert.deepEqual((await db`select state,provider_id,accepted_at,attempts from crm.outbox where id=${attributed.id}`)[0],
+    {state:"accepted",provider_id:recordedProvider,accepted_at:providerDate,attempts:1});
   console.log("Verified discovery, pagination and authorized resolution of older delivery reviews.");
 } finally {
   await db.end();

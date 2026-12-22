@@ -16,8 +16,10 @@ export type Message = {
   id: string; kind: MessageKind; contact_id: string | null; enrollment_id: string | null;
   recipient: string; payload: Mail; alias: string | null; state: MessageState; note: string | null;
   next_at: Date; first_attempt_at: Date | null; accepted_at: Date | null; attempts: number;
+  created_at: Date; inquiry_id: string | null;
   claim_id: string | null; provider_id: string | null; message_id: string | null; tracking_at_send: boolean | null;
 };
+type ClaimedMessage = Message & {quotaClaimedAt:Date|null};
 const retryBudget = 5;
 
 type Queued = { kind: MessageKind; mail: Mail; now: Date; due?: Date; contactId?: string | null;
@@ -121,7 +123,8 @@ export async function claimMessage(now: Date) {
         where day=${day} and recipient=${message.recipient}` : [];
       const deferred = eligibleAt > now ? eligibleAt : marketingSlot && marketingSlot.message_id !== message.id
         ? nextWindow(now,config,true) : null;
-      const quotaDeferred = !deferred && !(await claimQuota(sql,message.id,now));
+      const quota = deferred ? null : await claimQuota(sql,message.id,now);
+      const quotaDeferred = !deferred && !quota;
       if (deferred || quotaDeferred) {
         const next = deferred ?? nextQuotaDay(now);
         if (message.send_by && next >= message.send_by) {
@@ -142,7 +145,7 @@ export async function claimMessage(now: Date) {
           tracking_at_send = case when attempts=0 then ${emailMode()==="live" && process.env.EMAIL_TRACKING_ENABLED==="true" && isMarketing}
             else tracking_at_send end
         where id = ${message.id} returning *`;
-      return claimed;
+      return {...claimed,quotaClaimedAt:quota==="claimed" ? now : null};
     }
     return null;
   });
@@ -150,9 +153,10 @@ export async function claimMessage(now: Date) {
 
 export type Delivery = (
   | { state: "accepted" | "simulated"; providerId: string; messageId?: string }
+  | { state: "expired"; note: string }
   | { state: "retry" | "failed" | "review"; note: string; waitMs?: number; definite?: boolean }) & { quotaUsed?: number; holdUntil?: Date };
 
-export async function finishMessage(message: Message, result: Delivery, now: Date) {
+export async function finishMessage(message: ClaimedMessage, result: Delivery, now: Date) {
   await transaction(async (sql) => {
     await lockWorkspace(sql);
     if (result.quotaUsed !== undefined) await observeQuota(sql,result.quotaUsed,now);
@@ -163,6 +167,16 @@ export async function finishMessage(message: Message, result: Delivery, now: Dat
           provider_id = coalesce(provider_id,${result.providerId}), message_id = coalesce(message_id,${result.messageId ?? null}),
           accepted_at = coalesce(accepted_at,${now}), claim_id = null, claim_expires_at = null, note = null
         where id = ${message.id} and claim_id = ${message.claim_id}`;
+      return;
+    }
+    if (result.state === "expired") {
+      const firstClaim = message.attempts === 1;
+      const [closed] = await sql`update crm.outbox set
+        state=${firstClaim ? "cancelled" : "review"},note=${firstClaim ? result.note : "Confirmation link expired. Verify the provider outcome."},
+        attempts=attempts-1,first_attempt_at=case when ${firstClaim} then null else first_attempt_at end,
+        tracking_at_send=case when ${firstClaim} then null else tracking_at_send end,claim_id=null,claim_expires_at=null
+        where id=${message.id} and claim_id=${message.claim_id} and state='sending' returning id`;
+      if (closed && message.quotaClaimedAt) await sql`delete from crm.email_slots where message_id=${message.id} and attempted_at=${message.quotaClaimedAt}`;
       return;
     }
     if (!("note" in result)) return;
@@ -179,8 +193,17 @@ export async function finishMessage(message: Message, result: Delivery, now: Dat
   });
 }
 
-export async function deliver(message: Message): Promise<Delivery> {
+export function expiredLinkDelivery(message: Message,now: Date): Delivery|undefined {
+  if ((message.kind === "confirmation" || (message.kind === "receipt" && message.inquiry_id))
+    && message.created_at.getTime()+confirmationValidityMs<=now.getTime()) {
+    return {state:"expired",note:"Confirmation link expired before dispatch."};
+  }
+}
+
+export async function deliver(message: Message,now?: Date): Promise<Delivery> {
   const mode = emailMode();
+  const expired = expiredLinkDelivery(message,now ?? new Date());
+  if (expired) return expired;
   if (mode === "demo") return { state: "simulated", providerId: "demo-" + message.id, messageId: "<" + message.id + "@real-estate-crm.example>" };
   if (mode !== "live") return { state: "review", note: "Email delivery is disabled." };
   try {

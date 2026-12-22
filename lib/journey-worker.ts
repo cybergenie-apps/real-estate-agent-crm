@@ -5,7 +5,7 @@ import { journal } from "./journey-runs";
 import { contactById, logActivity, settings, stopEnrollments } from "./crm";
 import { lockWorkspace, transaction, type Tx } from "./db";
 import { matchesSegment, type SegmentContact, type PublishedGraph } from "./domain";
-import { claimMessage, deliver, enqueueMarketing, finishMessage, type Delivery, type Message, type MessageState } from "./outbox";
+import { claimMessage, deliver, enqueueMarketing, expiredLinkDelivery, finishMessage, type Delivery, type Message, type MessageState } from "./outbox";
 import { fetchInbound, recoverProviderEvents } from "./resend-events";
 import { calendarDays, localDay, type Settings } from "./schedule";
 
@@ -182,7 +182,7 @@ export async function runWorker(options: { now?: Date; send?: (message: Message)
   while (processed < 30 && Date.now() < deadline) {
     const message = await claimMessage(clock());
     if (!message) break;
-    const result = await (options.send ?? deliver)(message);
+    const result = expiredLinkDelivery(message,clock()) ?? await (options.send ? options.send(message) : deliver(message,options.now));
     await finishMessage(message, result, clock());
     processed++;
   }

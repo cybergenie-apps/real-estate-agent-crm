@@ -4,10 +4,13 @@ alter table crm.consent_history alter column recorded_at set default clock_times
 alter table crm.inquiries
   add column property_evidence text check (property_evidence in ('reported','email','member','manager')),
   add column property_verified_at timestamptz,
+  add column property_email_verified_at timestamptz,
   add column property_verified_by uuid references crm.members on delete set null,
   add check (property_evidence is null or listing_id is not null),
   add check ((property_verified_at is not null) = coalesce(property_evidence in ('email','member','manager'),false)),
-  add check (property_verified_by is null or coalesce(property_evidence in ('member','manager'),false));
+  add check (property_verified_by is null or coalesce(property_evidence in ('member','manager'),false)),
+  add check (property_email_verified_at is null or coalesce(property_evidence in ('email','manager'),false)),
+  add check (property_evidence is distinct from 'email' or property_email_verified_at is not distinct from property_verified_at);
 
 -- Keep prior records unknown and use the same evidence rule for all new property targeting.
 create view crm.verified_property_inquiries with (security_invoker = true) as

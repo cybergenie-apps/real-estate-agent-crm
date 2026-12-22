@@ -49,12 +49,12 @@ export async function broadcastCapacity(sql: Tx, now: Date, requested: Date, set
 export async function claimQuota(sql: Tx, messageId: string, now: Date) {
   const day = quotaDay(now);
   const [slot] = await sql<{attempted_at: Date | null}[]>`select attempted_at from crm.email_slots where day=${day} and message_id=${messageId}`;
-  if (slot?.attempted_at) return true;
+  if (slot?.attempted_at) return "existing" as const;
   const {used,reserved} = await usage(sql, now);
-  if (used >= dailyEmailLimit || (!slot && used+reserved >= dailyEmailLimit)) return false;
+  if (used >= dailyEmailLimit || (!slot && used+reserved >= dailyEmailLimit)) return null;
   await sql`insert into crm.email_slots (day,message_id,attempted_at) values (${day},${messageId},${now})
     on conflict (day,message_id) do update set attempted_at=excluded.attempted_at`;
-  return true;
+  return "claimed" as const;
 }
 
 export async function releaseUnusedReservations(sql: Tx) {

@@ -131,7 +131,7 @@ test("live Resend dispatch fails closed and uses the documented quota and idempo
     id:"example-message",kind:"direct",recipient:"recipient@example.com",contact_id:null,enrollment_id:null,
     payload:{from:fixture.EMAIL_FROM,to:["recipient@example.com"],subject:"Test",text:"Synthetic body"},
     alias:null,state:"sending",note:null,attempts:1,next_at:new Date(),first_attempt_at:new Date(),accepted_at:null,
-    claim_id:null,provider_id:null,message_id:null,tracking_at_send:false,
+    claim_id:null,provider_id:null,message_id:null,tracking_at_send:false,created_at:new Date(),inquiry_id:null,
   };
   const replies = [
     Response.json({id:"rs-example"},{headers:{"x-resend-daily-quota":"73"}}),
@@ -153,6 +153,10 @@ test("live Resend dispatch fails closed and uses the documented quota and idempo
   assert.equal(emailMode(),"disabled");
   assert.equal(send.mock.callCount(),0);
   process.env.CRON_SECRET = fixture.CRON_SECRET;
+  const expired = new Date(message.created_at.getTime()+48*3_600_000);
+  assert.equal((await deliver({...message,kind:"confirmation"},expired)).state,"expired");
+  assert.equal((await deliver({...message,kind:"receipt",inquiry_id:"synthetic-inquiry"},expired)).state,"expired");
+  assert.equal(send.mock.callCount(),0);
   assert.deepEqual(await deliver(message),{state:"accepted",providerId:"rs-example",quotaUsed:73});
   const exhausted = await deliver(message);
   assert.equal(exhausted.quotaUsed,100);

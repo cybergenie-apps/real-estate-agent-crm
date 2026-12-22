@@ -77,7 +77,10 @@ export async function matchesProperty(sql: Tx, contactId: string, scope: Propert
   const column = scope.kind === "listing" ? sql("listing_id") : sql("open_house_id");
   return (await sql`select 1 from crm.verified_property_inquiries where contact_id=${contactId} and ${column}=${scope.id}
     ${emailProof ? sql`and property_evidence='email'` : sql``}
-    ${emailProof?.eventId ? sql`and property_verified_at<=(select happened_at from crm.events where id=${emailProof.eventId})` : sql``} limit 1`).length > 0;
+    ${emailProof?.eventId ? sql`and property_verified_at<=(select happened_at from crm.events where id=${emailProof.eventId})
+      and not exists(select 1 from crm.consent_history h where not h.opted_in
+        and h.email=(select email from crm.contacts where id=${contactId})
+        and h.recorded_at>=(select happened_at from crm.events where id=${emailProof.eventId}))` : sql``} limit 1`).length > 0;
 }
 
 export function storedScope(record: { listing_id: string | null; open_house_id: string | null }): PropertyScope | undefined {

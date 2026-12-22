@@ -290,11 +290,15 @@ export async function campaignAction(sql: Tx, member: Member, input: Action, now
       return {};
     case "outbox.resolve": {
       requireManager(member);
-      const [row] = await sql`update crm.outbox set state = ${input.providerId ? "accepted" : "failed"},
-          provider_id = ${input.providerId}, accepted_at = ${input.providerId ? now : null},
+      const [prior] = await sql<{provider_id:string|null;accepted_at:Date|null}[]>`select provider_id,accepted_at
+        from crm.outbox where id=${input.id} and state='review'`;
+      if (!prior) throw new UserError("This message does not need review.");
+      if (prior.provider_id && input.providerId && prior.provider_id !== input.providerId) throw new UserError("Use the provider ID already recorded for this message.");
+      if (prior.accepted_at && !input.providerId) throw new UserError("Provider acceptance is already recorded. Verify the recorded outcome.");
+      await sql`update crm.outbox set state = ${input.providerId ? "accepted" : "failed"},
+          provider_id = coalesce(provider_id,${input.providerId}), accepted_at = coalesce(accepted_at,${input.providerId ? now : null}),
           note = ${input.providerId ? "Provider receipt verified by staff." : "Closed by staff after checking Resend."}
-        where id = ${input.id} and state = 'review' returning id`;
-      if (!row) throw new UserError("This message does not need review.");
+        where id = ${input.id} and state = 'review'`;
       return {};
     }
     case "demo.reply":

@@ -6,6 +6,7 @@ export async function POST(request: Request) {
     checkOrigin(request);
     const input = intakeInput.parse(await requestJson(request));
     const address = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for") : null;
-    return Response.json(await submitInquiry(input, address));
+    await submitInquiry(input, address);
+    return Response.json({ ok: true });
   } catch (error) { return errorResponse(error); }
 }

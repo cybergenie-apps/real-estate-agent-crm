@@ -14,6 +14,7 @@ import { submitInquiry, updatePreference } from "../lib/intake";
 import { planWork, runWorker } from "../lib/journey-worker";
 import { claimMessage, deliver, enqueue, finishMessage } from "../lib/outbox";
 import { handleResendEvent } from "../lib/resend-events";
+import { POST as publicIntake } from "../app/api/intake/route";
 
 loadEnvFile(".env.local");
 assert.ok(demoMode(),"Use the isolated synthetic workspace.");
@@ -57,6 +58,32 @@ try {
   assert.equal(visit.visitor_role,"buyer");
   assert.equal(visit.visitor_has_agent,false);
   assert.equal((await db`select owner_id from crm.contacts where id=${visit.contact_id}`)[0].owner_id,staff.id);
+  const [primary] = await db`insert into crm.contacts (name,email) values ('Primary fixture',${address("primary")}) returning id`;
+  await db`insert into crm.contacts (name,email,opted_in,status,merged_into_id) values
+    ('Permitted fixture',${address("permitted")},true,'lead',null),
+    ('Archived fixture',${address("archived")},false,'archived',null),
+    ('Merged fixture',${address("merged")},false,'archived',${primary.id})`;
+  await db`insert into crm.contacts (name,email) values ('Suppressed fixture',${address("suppressed")})`;
+  await db`insert into crm.suppression (email,reason) values (${address("suppressed")},'Synthetic suppression')`;
+  const anonymous = async (email: string, submissionId = randomUUID()) => {
+    const origin = process.env.APP_URL!;
+    const response = await publicIntake(new Request(origin + "/api/intake", {
+      method:"POST", headers:{Origin:origin,"Content-Type":"application/json"},
+      body:JSON.stringify({...input,email,submissionId,optIn:true,receipt:true}),
+    }));
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{ok:true});
+  };
+  const submission = randomUUID();
+  await anonymous(address("fresh"),submission);
+  await anonymous(address("fresh"),submission);
+  for (const email of [visitor,address("permitted"),address("archived"),address("merged"),address("suppressed")]) await anonymous(email);
+  const originalMode = process.env.EMAIL_MODE;
+  try {
+    process.env.EMAIL_MODE = "disabled";
+    await anonymous(address("disabled"));
+  } finally { process.env.EMAIL_MODE = originalMode; }
+  assert.equal((await db`select count(*)::int as total from crm.inquiries where submission_id=${submission}`)[0].total,1);
   await submitInquiry({...input,receipt:false,propertySlug:listingSlug,preferredAt:future.toISOString(),submissionId:randomUUID()},null,now);
   const [showing] = await db`select id from crm.inquiries where contact_id=${visit.contact_id} and showing_status='requested'`;
   await invoke({action:"showing.save",id:showing.id,status:"confirmed",when:future.toISOString()});
@@ -172,6 +199,17 @@ try {
   }
   await assert.rejects(submitInquiry({...input,receipt:false,submissionId:randomUUID(),propertySlug:otherSlug,email:address("network-extra")},sharedNetwork,rateTime),/multiple requests/);
   console.log("Verified a shared open-house network can submit 40 visits within a ten-minute window and retains a rate limit.");
+
+  const isolatedWindow = new Date("2031-05-05T17:00:00Z");
+  const general = (addressKey: string, when = isolatedWindow) => submitInquiry({ ...input, propertySlug:undefined,
+    email:address("rate-fixture"),receipt:false,submissionId:randomUUID() },addressKey,when);
+  for (let n=0; n<10; n++) await general("192.0.2.50");
+  await Promise.all(Array.from({length:71}, () => assert.rejects(general("192.0.2.50"),/multiple requests/)));
+  for (let visitor=51; visitor<58; visitor++) {
+    for (let n=0; n<10; n++) await general("192.0.2." + visitor);
+  }
+  await assert.rejects(general("192.0.2.58"),/multiple requests/);
+  await general("192.0.2.58",new Date(isolatedWindow.getTime()+600_000));
 
   // The far-future quota cell and synthetic inbox event exercise the true worker without touching a sender.
   const sendAt = new Date("2031-06-03T17:00:00Z");

@@ -47,10 +47,9 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
     if (!property?.open_house_id && (input.visitorRole || input.hasAgent != null)) {
       throw new UserError("Visitor details are only available at an open house.");
     }
-    const allowed = await useRate(sql, "intake-workspace", 600, 80, now);
     const visitorBucket = property?.open_house_id ? "open-house:" + property.open_house_id : "intake-visitor";
     const visitorAllowed = address ? await useRate(sql, visitorBucket + ":" + address, 600, property?.open_house_id ? 40 : 10, now) : true;
-    if (!allowed || !visitorAllowed) return null;
+    if (!visitorAllowed || !await useRate(sql, "intake-workspace", 600, 80, now)) return null;
 
     const source = property?.open_house_id ? "Open house" : input.preferredAt ? "Showing request" : property ? "Listing inquiry" : "Website inquiry";
     let [contact] = await sql<Contact[]>`select * from crm.contacts where email = ${input.email}`;

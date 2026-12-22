@@ -61,22 +61,22 @@ export function InquiryForm({ business, optInAvailable, property }: { business: 
     try {
       const preferred = form.get("preferred");
       const representation = form.get("representation");
-      const result = await post<{confirmationQueued: boolean; receiptQueued: boolean}>("/api/intake", {
+      await post("/api/intake", {
         submissionId: submissionId.current, name: form.get("name"), email: form.get("email"),
         phone: form.get("phone"), message: property?.eventTime ? (String(form.get("message") || "").trim() || "Open-house check-in") : form.get("message"),
         propertySlug:property?.slug, preferredAt:typeof preferred === "string" && preferred && property ? workspaceInstant(preferred,property.timezone) : null,
         visitorRole:form.get("visitorRole") || null,hasAgent:representation === "yes" ? true : representation === "no" ? false : null,
         receipt:form.has("receipt"),optIn: form.get("optIn") === "on", website: form.get("website"),
       });
-      setConfirmation(result.confirmationQueued);
-      setReceipt(result.receiptQueued);
+      setConfirmation(form.has("optIn"));
+      setReceipt(form.has("receipt"));
       setStatus("done");
     } catch (failure) { setError((failure as Error).message); setStatus("ready"); }
   }
   return <PublicFrame>
     {status === "done" ? <><span className="public-icon"><Check size={23}/></span><h1>{property?.eventTime ? "You’re checked in" : "Thanks for reaching out"}</h1>
       <p>{business} received your {property?.eventTime ? "check-in" : "inquiry"}.</p>
-      {receipt && <p>Your email receipt was queued.</p>}{confirmation && <p>Look for a separate email to confirm that you’d like updates.</p>}</>
+      {receipt && <p>If a receipt is available, it will arrive by email.</p>}{confirmation && <p>If confirmation is needed, look for a separate email about updates.</p>}</>
       : <><span className="public-icon"><Send size={22}/></span><h1>{property?.eventTime ? "Open-house check-in" : property ? property.title : "Contact " + business}</h1>
         {property ? <p>{property.address}{property.eventTime && <><br/>{property.eventTime} · {property.timezone}</>}</p>
           : <p>Tell us about your real estate plans.</p>}

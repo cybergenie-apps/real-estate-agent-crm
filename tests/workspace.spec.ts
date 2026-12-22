@@ -47,6 +47,7 @@ test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and app
   await screenshot(visitor, "inquiry");
   await visitor.getByRole("button", { name: "Send inquiry" }).click();
   await expect(visitor.getByRole("heading", { name: "Thanks for reaching out" })).toBeVisible();
+  await expect(visitor.getByText("If confirmation is needed, look for a separate email about updates.")).toBeVisible();
   await visitor.close();
 
   await navigate(page, "Contacts");

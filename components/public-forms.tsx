@@ -3,7 +3,7 @@
 import { workspaceInstant } from "@/lib/schedule";
 import { ArrowRight, Check, Layers3, LockKeyhole, Send } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 export function Brand() {
   return <span className="brand"><span className="brand-icon"><Layers3 size={20} aria-hidden="true" /></span>
@@ -45,13 +45,15 @@ export function SignIn({ demo, google, oauthError }: { demo: boolean; google: bo
   </section></main>;
 }
 
-export function InquiryForm({ business, optInAvailable, property }: { business: string; optInAvailable: boolean;
+export function InquiryForm({ business, optInAvailable, property, privacyNotice }: { business: string; optInAvailable: boolean; privacyNotice?: string;
   property?: {slug: string; title: string; address: string; eventTime?: string; timezone: string} }) {
   const submissionId = useRef("");
   const [status, setStatus] = useState<"ready"|"busy"|"done">("ready");
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState(false);
   const [receipt, setReceipt] = useState(false);
+  const completion = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (status === "done") completion.current?.focus(); }, [status]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("busy");
@@ -74,13 +76,13 @@ export function InquiryForm({ business, optInAvailable, property }: { business: 
     } catch (failure) { setError((failure as Error).message); setStatus("ready"); }
   }
   return <PublicFrame>
-    {status === "done" ? <><span className="public-icon"><Check size={23}/></span><h1>{property?.eventTime ? "You’re checked in" : "Thanks for reaching out"}</h1>
+    {status === "done" ? <><span className="public-icon"><Check size={23}/></span><h1 ref={completion} tabIndex={-1}>{property?.eventTime ? "You’re checked in" : "Thanks for reaching out"}</h1>
       <p>{business} received your {property?.eventTime ? "check-in" : "inquiry"}.</p>
       {receipt && <p>If a receipt is available, it will arrive by email.{property && " Use the property confirmation link if included."}</p>}{confirmation && <p>If confirmation is needed, look for a separate email about updates.</p>}</>
       : <><span className="public-icon"><Send size={22}/></span><h1>{property?.eventTime ? "Open-house check-in" : property ? property.title : "Contact " + business}</h1>
         {property ? <p>{property.address}{property.eventTime && <><br/>{property.eventTime} · {property.timezone}</>}</p>
           : <p>Tell us about your real estate plans.</p>}
-        <form className="form-stack" onSubmit={submit}>
+        <form className="form-stack" onSubmit={submit} aria-busy={status === "busy"}>
           <label>Your name<input name="name" autoComplete="name" maxLength={120} required /></label>
           <label>Email address<input name="email" type="email" autoComplete="email" required /></label>
           <label>Phone <small>Optional</small><input name="phone" type="tel" autoComplete="tel" /></label>
@@ -100,6 +102,7 @@ export function InquiryForm({ business, optInAvailable, property }: { business: 
           <div className="trap" aria-hidden="true"><label>Website<input name="website" tabIndex={-1} autoComplete="off" /></label></div>
           {optInAvailable && <label className="check-label"><input type="checkbox" name="receipt"/> {property ? "Email me a receipt to confirm my property inquiry." : "Email me a receipt for this request."}</label>}
           {optInAvailable && <label className="check-label"><input type="checkbox" name="optIn" /> Email me occasional updates from {business}.</label>}
+          <p className="notice">{business} will use your information to respond to your inquiry.{privacyNotice && <> See the <a href={privacyNotice}>Privacy notice</a>.</>}</p>
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="button primary" disabled={status === "busy"}>{status === "busy" ? "Submitting…" : property?.eventTime ? "Check in" : "Send inquiry"}<ArrowRight size={17}/></button>
         </form></>}

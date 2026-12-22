@@ -6,7 +6,7 @@ import { graphProblem, firstGraph, matchesSegment, type Graph } from "../lib/dom
 import { cleanHtml, makeToken, mergeTemplate, readToken } from "../lib/content";
 import { classifyReply } from "../lib/resend-events";
 import { readContacts, serializeCsv } from "../lib/csv";
-import { emailMode } from "../lib/config";
+import { emailMode, privacyNoticeUrl } from "../lib/config";
 import { deliver, type Message } from "../lib/outbox";
 
 const config: Settings = { name: "Test", mailing_address: "Synthetic address", timezone: "America/Los_Angeles",
@@ -57,8 +57,25 @@ test("signed tokens reject tampering, expiry, and purpose substitution", () => {
   const token = makeToken({ purpose: "confirm", email: "x@example.com", issuedAt: 100, expiresAt: 200 });
   assert.equal(readToken(token,"confirm",150).email,"x@example.com");
   assert.throws(() => readToken(token + "x","confirm",150));
+  assert.throws(() => readToken(token,"confirm",200));
   assert.throws(() => readToken(token,"confirm",210));
   assert.throws(() => readToken(token,"unsubscribe",150));
+});
+test("privacy notice accepts only configured HTTPS destinations without credentials", () => {
+  const previous = process.env.PRIVACY_NOTICE_URL;
+  try {
+    for (const invalid of ["not a URL","http://example.com/privacy","https://user:password@example.com/privacy","javascript:alert(1)"]) {
+      process.env.PRIVACY_NOTICE_URL = invalid;
+      assert.equal(privacyNoticeUrl(),undefined);
+    }
+    delete process.env.PRIVACY_NOTICE_URL;
+    assert.equal(privacyNoticeUrl(),undefined);
+    process.env.PRIVACY_NOTICE_URL = "https://example.com/privacy";
+    assert.equal(privacyNoticeUrl(),"https://example.com/privacy");
+  } finally {
+    if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
+    else process.env.PRIVACY_NOTICE_URL = previous;
+  }
 });
 test("reply classification keeps automated replies active and isolates mismatched threads", () => {
   const expected = "customer@example.com";

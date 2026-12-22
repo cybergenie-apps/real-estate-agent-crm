@@ -5,6 +5,7 @@
   --ink: #19332b;
   --muted: #52665e;
   --border: #dce6dd;
+  --control-border: #728777;
   --green: #166350;
   --green-dark: #104637;
   --mint: #e5f3e8;
@@ -31,7 +32,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 button { color: inherit; }
 button, select, a { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid #378a75; outline-offset: 3px; }
-input, textarea, select { width: 100%; min-width: 0; color: var(--ink); background: var(--paper); border: 1px solid #cddbd1; border-radius: 8px; padding: .61rem .74rem; }
+input, textarea, select { width: 100%; min-width: 0; color: var(--ink); background: var(--paper); border: 1px solid var(--control-border); border-radius: 8px; padding: .61rem .74rem; }
 input[type=checkbox] { width: 1.03rem; height: 1.03rem; margin: 0; padding: 0; accent-color: var(--green); flex-shrink: 0; }
 textarea { resize: vertical; min-height: 3rem; line-height: 1.5; }
 input::placeholder, textarea::placeholder { color: #60756b; }
@@ -121,7 +122,7 @@ label small { font-weight: 450; }
 .task-list > li:first-child { border-top: 0; }
 .dashboard-panel .task-list > li { padding-inline: 0; }
 .task-list .badge { justify-self: end; flex-shrink: 0; margin-left: auto; }
-.check-task { flex: 0 0 21px; width: 21px; height: 21px; border: 1px solid #acc0b3; border-radius: 6px; background: #fff; color: #fff;
+.check-task { flex: 0 0 21px; width: 21px; height: 21px; border: 1px solid var(--control-border); border-radius: 6px; background: #fff; color: #fff;
   display: grid; place-items: center; padding: 0; }
 .check-task:hover { border-color: var(--green); }
 .check-task.checked { background: var(--green); border-color: var(--green); }

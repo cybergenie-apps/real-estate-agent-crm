@@ -12,6 +12,14 @@ export function appOrigin() {
   return url.origin;
 }
 
+export function privacyNoticeUrl() {
+  if (!process.env.PRIVACY_NOTICE_URL) return undefined;
+  try {
+    const url = new URL(process.env.PRIVACY_NOTICE_URL);
+    if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+  } catch { /* An operator must supply a valid notice URL. */ }
+}
+
 export function demoMode() {
   if (process.env.EMAIL_MODE !== "demo") return false;
   return isLocal(new URL(appOrigin()).hostname) && !!process.env.DATABASE_URL

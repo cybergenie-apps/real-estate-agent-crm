@@ -8,10 +8,17 @@ async function change(mode: string, token: string | null) {
   return mode;
 }
 export async function POST(request: Request, route: RouteContext<"/api/preferences/[mode]">) {
+  const { mode } = await route.params;
+  let destination: string;
   try {
-    const { mode } = await route.params;
     const data = new URLSearchParams(await requestText(request, 8000));
     const updated = await change(mode, data.get("token"));
-    return Response.redirect(appOrigin() + (updated === "property" ? "/confirm/property-done" : "/" + updated + "/done"), 303);
-  } catch (error) { return errorResponse(error); }
+    destination = updated === "property" ? "/confirm/property-done" : "/" + updated + "/done";
+  } catch (error) {
+    errorResponse(error);
+    destination = mode === "unsubscribe" ? "/unsubscribe/error" : "/confirm/error";
+  }
+  return new Response(null,{status:303,headers:{
+    Location:appOrigin()+destination,"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex",
+  }});
 }

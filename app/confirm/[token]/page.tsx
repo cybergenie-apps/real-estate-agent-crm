@@ -5,6 +5,7 @@ export default async function ConfirmPage({ params }: PageProps<"/confirm/[token
   const { token } = await params;
   if (token === "done") return <PublicFrame><Brand /><h1>Email preference saved</h1><p>You’ll receive updates from this business.</p></PublicFrame>;
   if (token === "property-done") return <PublicFrame><Brand /><h1>Property association confirmed</h1><p>Your email address has been confirmed for this inquiry.</p></PublicFrame>;
+  if (token === "error") return <PublicFrame><Brand /><h1>This link could not be confirmed</h1><p>Request a fresh email from the business to confirm your details.</p></PublicFrame>;
   let proof;
   try { proof = readToken(token, ["confirm","property"]); }
   catch { return <PublicFrame><Brand /><h1>This link expired</h1><p>Request a fresh email from the business to confirm your details.</p></PublicFrame>; }

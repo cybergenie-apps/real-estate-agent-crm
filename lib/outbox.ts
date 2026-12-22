@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { emailMode, idempotencyHours, UserError } from "./config";
-import { marketingMail, type Mail } from "./content";
+import { confirmationValidityMs, marketingMail, type Mail } from "./content";
 import { conditionMatches } from "./journey-conditions";
 import type { Condition, Contact, TemplateContent } from "./domain";
 import { lockWorkspace, transaction, type Tx } from "./db";
@@ -55,6 +55,13 @@ export async function claimMessage(now: Date) {
       claim_id=null,claim_expires_at=null
       from crm.broadcasts b where o.broadcast_id=b.id and b.send_by<=${now}
         and (o.state='queued' or (o.state='sending' and o.claim_expires_at<=${now}))`;
+    await sql`update crm.outbox set
+      state=case when first_attempt_at is null then 'cancelled' else 'review' end,
+      note=case when first_attempt_at is null then 'Confirmation link expired before dispatch.' else 'Confirmation link expired. Verify the provider outcome.' end,
+      claim_id=null,claim_expires_at=null
+      where (kind='confirmation' or (kind='receipt' and inquiry_id is not null))
+        and created_at<=${new Date(now.getTime()-confirmationValidityMs)}
+        and (state='queued' or (state='sending' and claim_expires_at<=${now}))`;
     await releaseUnusedReservations(sql);
     const [pause] = await sql`select 1 from crm.email_worker_state where retry_after>${now}`;
     if (pause) return null;
@@ -101,8 +108,7 @@ export async function claimMessage(now: Date) {
       }
       const invalidContact = message.kind !== "test" && (!contact || contact.email !== message.recipient || contact.status === "archived");
       const withdrawn = isMarketing && (!contact?.opted_in || (enrollment && enrollment.status !== "active") || message.broadcast_status === "cancelled");
-      const confirmationObsolete = message.kind === "confirmation" && (contact?.opted_in
-        || now.getTime() - new Date(message.next_at).getTime() > 48 * 3_600_000);
+      const confirmationObsolete = message.kind === "confirmation" && contact?.opted_in;
       if (suppression || invalidContact || withdrawn || confirmationObsolete) {
         const state = previousAttempt !== undefined ? "review" : suppression ? "suppressed" : "cancelled";
         await sql`update crm.outbox set state = ${state}, note = ${suppression?.reason ?? "Recipient or permission changed."},

@@ -139,6 +139,7 @@ export async function updatePreference(value: string, mode: "confirm" | "unsubsc
   if (!token.contactId || !token.email || (mode === "property" && (!token.inquiryId || !token.propertyLabel || !token.expiresAt))) throw new UserError("This link is invalid or expired.");
   await transaction(async (sql) => {
     await lockWorkspace(sql);
+    if (token.expiresAt !== undefined && token.expiresAt <= Date.now()) throw new UserError("This link is invalid or expired.");
     let contact = await contactById(sql, token.contactId!);
     let messageId: string | null = null;
     if (mode === "unsubscribe" && token.messageId) {

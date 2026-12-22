@@ -14,10 +14,10 @@ const config: NextConfig = {
       ],
     }, {
       source: "/:sensitive(confirm|unsubscribe)/:path*",
-      headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" }],
+      headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" },{ key:"X-Robots-Tag",value:"noindex" }],
     }, {
       source: "/api/preferences/:path*",
-      headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" }],
+      headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" },{ key:"X-Robots-Tag",value:"noindex" }],
     }];
   },
 };

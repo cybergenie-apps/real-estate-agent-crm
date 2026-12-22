@@ -9,7 +9,7 @@ import { makeToken, plainMail, readToken } from "../lib/content";
 import { crmAction } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import type { Action, Graph } from "../lib/domain";
-import { quotaDay } from "../lib/email-capacity";
+import { observeQuota, quotaDay } from "../lib/email-capacity";
 import { submitInquiry, updatePreference } from "../lib/intake";
 import { planWork, runWorker } from "../lib/journey-worker";
 import { claimMessage, deliver, enqueue, finishMessage } from "../lib/outbox";
@@ -310,6 +310,29 @@ try {
   const sendDay = quotaDay(sendAt);
   await db`update crm.outbox set state='cancelled' where state='queued'`;
   await db`update crm.enrollments set status='stopped' where status='active'`;
+  const issued = new Date("2031-05-15T00:00:00Z");
+  const expires = new Date("2031-05-17T00:00:00Z");
+  const deferredEmail = address("deferred-confirmation");
+  await submitInquiry({...input,email:deferredEmail,propertySlug:listingSlug,optIn:true,receipt:true,submissionId:randomUUID()},null,issued);
+  for (const day of [issued,new Date("2031-05-16T00:00:00Z")]) {
+    await transaction((sql) => observeQuota(sql,100,day));
+    assert.equal(await claimMessage(day),null);
+  }
+  assert.equal(await claimMessage(expires),null);
+  assert.deepEqual([...(await db`select kind,state,attempts from crm.outbox where recipient=${deferredEmail} order by kind`)],[
+    {kind:"confirmation",state:"cancelled",attempts:0},{kind:"receipt",state:"cancelled",attempts:0}]);
+  assert.equal((await db`select count(*)::int as total from crm.email_slots s join crm.outbox o on o.id=s.message_id
+    where o.recipient=${deferredEmail}`)[0].total,0);
+  const uncertainEmail = address("uncertain-confirmation");
+  const uncertainIssued = new Date("2031-05-20T00:00:00Z");
+  const beforeExpiry = new Date("2031-05-21T23:59:59Z");
+  await submitInquiry({...input,email:uncertainEmail,propertySlug:undefined,receipt:false,optIn:true,submissionId:randomUUID()},null,uncertainIssued);
+  const uncertain = await claimMessage(beforeExpiry);
+  assert.equal(uncertain?.recipient,uncertainEmail);
+  await finishMessage(uncertain!,{state:"retry",note:"Synthetic uncertain outcome."},beforeExpiry);
+  assert.equal(await claimMessage(new Date("2031-05-22T00:00:00Z")),null);
+  assert.deepEqual((await db`select state,attempts from crm.outbox where recipient=${uncertainEmail}`)[0],{state:"review",attempts:1});
+  console.log("Verified immutable link expiry across full quota days and uncertain attempts.");
   const tag = "quota-" + suffix;
   await db`insert into crm.contacts (name,email,opted_in,tags)
     select 'Quota visitor ' || n,'visitor-' || n || '-' || ${suffix}::text || '@crm.test',true,array[${tag}::text] from generate_series(1,100) n`;

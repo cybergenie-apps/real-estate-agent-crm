@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { InquiryForm } from "@/components/public-forms";
-import { emailMode } from "@/lib/config";
+import { emailMode, privacyNoticeUrl } from "@/lib/config";
 import { database } from "@/lib/db";
 import { id } from "@/lib/domain";
 import { publicProperty } from "@/lib/properties";
@@ -17,6 +17,6 @@ export default async function PropertyInquiryPage({ params }: PageProps<"/inquir
   const eventTime = property.starts_at ? new Intl.DateTimeFormat("en-US",{
     dateStyle:"full",timeStyle:"short",timeZone:business.timezone,
   }).format(property.starts_at) : undefined;
-  return <InquiryForm business={business.name} optInAvailable={emailMode() !== "disabled"}
+  return <InquiryForm business={business.name} optInAvailable={emailMode() !== "disabled"} privacyNotice={privacyNoticeUrl()}
     property={{slug:property.slug,title:property.title,address:property.address,eventTime,timezone:business.timezone}}/>;
 }

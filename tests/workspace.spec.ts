@@ -47,6 +47,7 @@ test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and app
   await screenshot(visitor, "inquiry");
   await visitor.getByRole("button", { name: "Send inquiry" }).click();
   await expect(visitor.getByRole("heading", { name: "Thanks for reaching out" })).toBeVisible();
+  await expect(visitor.getByRole("heading", { name: "Thanks for reaching out" })).toBeFocused();
   await expect(visitor.getByText("If confirmation is needed, look for a separate email about updates.")).toBeVisible();
   await visitor.close();
 
@@ -151,6 +152,45 @@ test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and app
   await navigate(page, "Settings");
   await expect(page.getByText(/All email types share a 100-message limit each UTC day/)).toBeVisible();
   expect(uncaught).toEqual([]);
+});
+
+test("public forms provide accessible controls and private preference recovery", async ({page,request}) => {
+  for (const width of [390,1280]) {
+    await page.setViewportSize({width,height:844});
+    for (const path of ["/sign-in","/inquiry"]) {
+      await page.goto(path);
+      const input = page.getByLabel("Email address");
+      const contrast = await input.evaluate((element) => {
+        const luminance = (color:string) => {
+          const values = color.match(/\d+/g)!.slice(0,3).map(Number).map(value => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055,2.4);
+          });
+          return values[0]*0.2126 + values[1]*0.7152 + values[2]*0.0722;
+        };
+        const style = getComputedStyle(element);
+        return (luminance(style.backgroundColor)+0.05)/(luminance(style.borderTopColor)+0.05);
+      });
+      expect(contrast).toBeGreaterThanOrEqual(3);
+      await input.focus();
+      await page.keyboard.press("Tab");
+      await expect(page.getByLabel(path === "/sign-in" ? "Password" : "Phone")).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+    }
+    await expect(page.getByText(/will use your information to respond to your inquiry/)).toBeVisible();
+    await expect(page.getByRole("link",{name:"Privacy notice"})).toHaveCount(0);
+    await screenshot(page,"inquiry-accessible-"+width);
+  }
+  for (const mode of ["confirm","property","unsubscribe"]) {
+    const response = await request.post("/api/preferences/"+mode,{form:{token:"synthetic-invalid"},maxRedirects:0});
+    expect(response.status()).toBe(303);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(response.headers()["referrer-policy"]).toBe("no-referrer");
+    await page.goto(response.headers().location);
+    await expect(page.getByRole("heading",{name:"This link could not be confirmed"})).toBeVisible();
+    expect(page.url()).not.toContain("synthetic-invalid");
+  }
+  await screenshot(page,"preference-link-recovery");
 });
 
 test("staff cannot approve messages and mobile navigation fits", async ({ page, request, baseURL }) => {

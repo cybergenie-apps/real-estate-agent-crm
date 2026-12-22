@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { parse } from "csv-parse/sync";
@@ -22,6 +22,21 @@ async function screenshot(page: Page, name: string, fullPage = false) {
   await page.screenshot({ path: "artifacts/" + name + ".png", fullPage, animations: "disabled", style: ".toast { visibility: hidden !important; }" });
 }
 
+async function controlContrast(control:Locator) {
+  return control.evaluate((element) => {
+    const luminance = (color:string) => {
+      const values = color.match(/\d+/g)!.slice(0,3).map(Number).map(value => {
+        const channel = value / 255;
+        return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055,2.4);
+      });
+      return values[0]*0.2126 + values[1]*0.7152 + values[2]*0.0722;
+    };
+    const style = getComputedStyle(element);
+    const ratio = (color:string) => (luminance(style.backgroundColor)+0.05)/(luminance(color)+0.05);
+    return {border:ratio(style.borderTopColor),focus:ratio(style.outlineColor),outlined:style.outlineStyle!=="none"};
+  });
+}
+
 async function syntheticDb() {
   process.loadEnvFile(".env.local");
   if (!demoMode()) throw new Error("Run this fixture only in the local synthetic workspace.");
@@ -40,6 +55,7 @@ test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and app
   expect((await request.post("/api/webhooks/resend", { data: { type: "email.delivered" } })).status()).toBe(401);
   await signIn(page);
   await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  expect((await controlContrast(page.locator(".check-task:not(.checked)").first())).border).toBeGreaterThanOrEqual(3);
   await screenshot(page, "today");
   const lead = "Riley Wilson";
   const recipient = "riley-" + randomUUID().slice(0, 8) + "@cedar.example";
@@ -168,19 +184,11 @@ test("public forms provide accessible controls and private preference recovery",
     for (const path of ["/sign-in","/inquiry"]) {
       await page.goto(path);
       const input = page.getByLabel("Email address");
-      const contrast = await input.evaluate((element) => {
-        const luminance = (color:string) => {
-          const values = color.match(/\d+/g)!.slice(0,3).map(Number).map(value => {
-            const channel = value / 255;
-            return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055,2.4);
-          });
-          return values[0]*0.2126 + values[1]*0.7152 + values[2]*0.0722;
-        };
-        const style = getComputedStyle(element);
-        return (luminance(style.backgroundColor)+0.05)/(luminance(style.borderTopColor)+0.05);
-      });
-      expect(contrast).toBeGreaterThanOrEqual(3);
+      expect((await controlContrast(input)).border).toBeGreaterThanOrEqual(3);
       await input.focus();
+      const focused = await controlContrast(input);
+      expect(focused.outlined).toBeTruthy();
+      expect(focused.focus).toBeGreaterThanOrEqual(3);
       await page.keyboard.press("Tab");
       await expect(page.getByLabel(path === "/sign-in" ? "Password" : "Phone")).toBeFocused();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
@@ -188,6 +196,26 @@ test("public forms provide accessible controls and private preference recovery",
     await expect(page.getByText(/will use your information to respond to your inquiry/)).toBeVisible();
     await expect(page.getByRole("link",{name:"Privacy notice"})).toHaveCount(0);
     await screenshot(page,"inquiry-accessible-"+width);
+    // Simulate a delayed request rejection to check the visible busy and recovery states.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release=resolve; });
+    const intake = "**/api/intake";
+    await page.route(intake,async (route) => {
+      await pending;
+      await route.fulfill({status:429,json:{error:"Please wait and try again."}});
+    });
+    try {
+      await page.getByLabel("Your name").fill("Synthetic visitor");
+      await page.getByLabel("Email address").fill("synthetic-error@cedar.example");
+      await page.getByLabel("How can we help?").fill("Synthetic inquiry");
+      await page.getByRole("button",{name:"Send inquiry"}).click();
+      await expect(page.getByRole("button",{name:"Submitting…"})).toBeDisabled();
+      release();
+      await expect(page.getByRole("alert")).toContainText("Please wait and try again.");
+      await expect(page.getByLabel("Your name")).toHaveValue("Synthetic visitor");
+      await expect(page.getByRole("button",{name:"Send inquiry"})).toBeEnabled();
+      await screenshot(page,"inquiry-error-"+width);
+    } finally { release();await page.unroute(intake); }
   }
   for (const mode of ["confirm","property","unsubscribe"]) {
     const response = await request.post("/api/preferences/"+mode,{form:{token:"synthetic-invalid"},maxRedirects:0});
@@ -404,6 +432,7 @@ test("a mobile open-house visitor becomes a property lead and an approved market
       if (!check) await guest.getByRole("checkbox",{name:/Email me a receipt/}).check();
       await guest.getByRole("button",{name:"Check in",exact:true}).click();
       await expect(guest.getByRole("heading",{name:"You’re checked in"})).toBeVisible();
+      await expect(guest.getByRole("heading",{name:"You’re checked in"})).toBeFocused();
     }
     const inquiryLink = (await property.getByRole("link",{name:"View inquiry link"}).getAttribute("href"))!;
     await guest.goto(origin + inquiryLink);

@@ -235,7 +235,9 @@ function Delivery({ data, manager }: { data: Workspace; manager: boolean }) {
   const [reviewSearch,setReviewSearch] = useState("");
   const [busy,setBusy] = useState(false);
   async function loadReviews(page:number,search:string) {
+    if (busy) return;
     setBusy(true);
+    setReviews(undefined);
     try {
       const result = await run<DeliveryReviews>({action:"outbox.reviews",page,search});
       if (result) { setReviews(result);setReviewSearch(search); }
@@ -264,7 +266,7 @@ function Delivery({ data, manager }: { data: Workspace; manager: boolean }) {
           {data.mode === "demo" && item.state === "simulated" && ["journey", "broadcast", "reply", "direct"].includes(item.kind) &&
             <button className="button small" onClick={() => run({ action: "demo.reply", id: item.id }, "Incoming reply simulated")}>Simulate reply</button>}
           {item.demo_link && <a className="text-button" href={item.demo_link} target="_blank" rel="noreferrer">{item.kind === "receipt" ? "Open demo property confirmation" : "Open demo confirmation"}</a>}</td>
-      </tr>)}</tbody></table></div> : !busy && <Empty>No matching messages.</Empty>}
+      </tr>)}</tbody></table></div> : !busy && <Empty>{reviewMode && !reviews ? "Could not load delivery reviews. Try searching again." : "No matching messages."}</Empty>}
     {reviewMode && reviews && <div className="table-tools">
       <button className="button small" disabled={busy || reviews.page<=1} onClick={() => loadReviews(reviews.page-1,reviewSearch)}>Previous</button>
       <span>{reviews.matching} matching · Page {reviews.page}</span>

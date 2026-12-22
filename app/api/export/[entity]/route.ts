@@ -51,7 +51,8 @@ export async function GET(request: Request, route: RouteContext<"/api/export/[en
         headers = ["id","title","contact_id","stage","outcome","amount_usd","owner","expected_close","closed_at","loss_reason","notes","created_at","pipeline","listing"];
         rows = await sql<Row[]>`select d.id,d.title,d.contact_id,s.name as stage,s.outcome,d.amount_cents::float8/100 as amount_usd,
           m.name as owner,d.close_on::text as expected_close,d.closed_at,d.loss_reason,d.notes,d.created_at,s.pipeline,l.address as listing,d.custom
-          from crm.deals d join crm.stages s on d.stage_id=s.id left join crm.members m on d.owner_id=m.id order by d.created_at,d.id`;
+          from crm.deals d join crm.stages s on d.stage_id=s.id left join crm.members m on d.owner_id=m.id
+          left join crm.listings l on d.listing_id=l.id order by d.created_at,d.id`;
         break;
       case "leads":
         headers = ["id","contact_id","original_email","source","state","owner","deal_id","message","resolution_note","created_at","resolved_at","listing","open_house","showing_status","preferred_at","confirmed_at","visitor_role","visitor_has_agent"];

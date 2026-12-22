@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { parse } from "csv-parse/sync";
 
 async function signIn(page: Page, email = "owner@cedar.example") {
   await page.goto("/sign-in");
@@ -168,7 +169,30 @@ test("staff cannot approve messages and mobile navigation fits", async ({ page, 
   expect(signedIn.status()).toBe(403);
   expect((await page.request.get("/api/export/contacts")).status()).toBe(403);
   expect((await page.request.get("/api/export/permission-history")).status()).toBe(403);
+  expect((await page.request.get("/api/export/deals")).status()).toBe(403);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("owner and manager export deal values and optional listing associations", async ({ browser, request, baseURL }) => {
+  expect((await request.get("/api/export/deals")).status()).toBe(401);
+  for (const email of ["owner@cedar.example", "manager@cedar.example"]) {
+    const context = await browser.newContext({ baseURL });
+    try {
+      const page = await context.newPage();
+      await signIn(page, email);
+      await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+      const response = await page.request.get("/api/export/deals");
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-disposition"]).toContain("real-estate-crm-deals.csv");
+      const rows = parse(await response.text(), { columns: true }) as Record<string, string>[];
+      const linked = rows.find((row) => row.title === "Maple Court buyer search");
+      expect(linked).toMatchObject({ stage: "Touring", amount_usd: "8850", owner: "Avery Brooks", pipeline: "buyer",
+        listing: "42 Maple Court, Example City, CA", "custom.closing_plan": "Review offer" });
+      expect(linked?.contact_id).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(linked?.expected_close).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(rows.find((row) => row.title === "First-home search")).toMatchObject({ listing: "", "custom.closing_plan": "" });
+    } finally { await context.close(); }
+  }
 });
 
 test("CSV mapping supports omitted optional columns and excludes duplicates", async ({ page }) => {

@@ -24,6 +24,7 @@ async function localUser(email: string) {
 }
 const owner: Member = { id: await localUser("owner@cedar.example"), name: "Avery Brooks", role: "owner" };
 const staff: Member = { id: await localUser("staff@cedar.example"), name: "Noah Reed", role: "staff" };
+const manager: Member = { id: await localUser("manager@cedar.example"), name: "Morgan Flores", role: "manager" };
 await localUser("visitor@cedar.example");
 const now = new Date();
 const zone = "America/Los_Angeles";
@@ -47,7 +48,7 @@ try {
       if (found.id !== owner.id) throw new Error("This local database already belongs to a different workspace owner.");
       return false;
     }
-    for (const person of [owner, staff]) await sql`insert into crm.members (id,name,role) values (${person.id},${person.name},${person.role})`;
+    for (const person of [owner, staff, manager]) await sql`insert into crm.members (id,name,role) values (${person.id},${person.name},${person.role})`;
     await crmAction(sql, owner, { action: "settings.save", settings: {
       name: "Cedar & Finch Realty", mailingAddress: "100 Example Avenue, Suite 2, Test City, CA 90000",
       timeZone: zone, start: 0, end: 1440, days: [1,2,3,4,5,6,7],
@@ -57,6 +58,8 @@ try {
     const juniper = await create(sql, { action: "company.save", name: "Juniper Inspections", website: "", notes: "Residential inspection team." });
     await crmAction(sql, owner, { action: "field.save", entity: "contact", key: "counseling_interest",
       label: "Consultation interest", kind: "select", choices: ["Buying", "Consultation", "Selling"], active: true });
+    await crmAction(sql, owner, { action: "field.save", entity: "deal", key: "closing_plan",
+      label: "Closing plan", kind: "text", choices: [], active: true });
     const contacts = [
       ["Jordan Lee", "jordan@fieldnote.example", fieldnote, "active", ["newsletter", "buyer", "website"]],
       ["Maya Patel", "maya@harbor-house.example", studio, "active", ["newsletter", "seller", "referral"]],
@@ -94,7 +97,8 @@ try {
     for (const [title, person, stage, amountCents, closeIn] of deals) {
       await create(sql, { action: "deal.save", title, contactId: people[person], stageId: (person === 1 || person === 5 ? sellers : stages)[person === 4 ? 5 : stage].id, amountCents,
         listingId: person === 1 ? secondListing : person === 0 || person === 3 ? listing : null,
-        ownerId: person % 2 ? staff.id : owner.id, closeOn: day(closeIn), notes: "Synthetic opportunity." });
+        ownerId: person % 2 ? staff.id : owner.id, closeOn: day(closeIn), notes: "Synthetic opportunity.",
+        custom: person === 0 ? { closing_plan: "Review offer" } : {} });
     }
     const showing = await create(sql, { action:"lead.create",contactId:people[3],ownerId:owner.id,source:"Showing request",
       message:"Could we see Maple Court this week? We are ready to start touring.",listingId:listing });

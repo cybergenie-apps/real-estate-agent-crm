@@ -10,7 +10,7 @@ npm run demo:setup
 npm run dev -- --hostname 127.0.0.1 --port 4374
 ```
 
-Open [http://127.0.0.1:4374](http://127.0.0.1:4374). Select **Sign in as demo owner** to enter the workspace. The staff demo is `staff@cedar.example` with password `Cedar-demo-only-2026`. The local Supabase API is on port 55721 and Postgres is on 55722. Keep the app origin the same when opening it and testing forms. Set `REAL_ESTATE_CRM_PORT` before setup and change the dev port together if 4374 is taken.
+Open [http://127.0.0.1:4374](http://127.0.0.1:4374). Select **Sign in as demo owner** to enter the workspace. The synthetic staff and manager demo accounts are `staff@cedar.example` and `manager@cedar.example` with password `Cedar-demo-only-2026`. The local Supabase API is on port 55721 and Postgres is on 55722. Keep the app origin the same when opening it and testing forms. Set `REAL_ESTATE_CRM_PORT` before setup and change the dev port together if 4374 is taken.
 
 The setup script creates a restricted Postgres login and a local `.env.local`. Running it again applies pending local migrations and preserves existing demo records. `npm run demo:setup -- --reset` explicitly replaces **this CRM’s local demo data**. Use it when you want a fresh fixture. `npx supabase stop` stops this project’s local stack.
 
@@ -19,6 +19,7 @@ Choose **Campaigns → Run email simulator** to process due mail and see its res
 ```sh
 npm run check
 npm run test:db
+npm run demo:setup -- --reset
 npx playwright install chromium
 npm run test:e2e
 ```
@@ -67,6 +68,10 @@ Each installation hosts one business. Use a separate Supabase project and deploy
 2. Leave `EMAIL_MODE=disabled` while verifying sign-in, the public inquiry from an incognito window, member permissions, and the company mailing address and sending window in Settings. Use an isolated Supabase project for any remote preview that needs data. A preview deployment always disables provider email.
 3. Run the migrations before making the deployment the app’s active URL. Project owners can confirm that authorized cron calls report the current email mode and that unauthorized calls return 401. The five-minute schedule may start soon after a production deployment, so keep live secrets scoped to the intended environment.
 
+Set `PRIVACY_NOTICE_URL` to the HTTPS address of your business's actual privacy notice to display its link on the public forms. Verify the business name and notice cover your collection and use of inquiry information.
+
+The hosted visitor rate limit relies on Vercel's trusted ingress. If hosting elsewhere, configure an equivalent visitor-rate limit at your trusted reverse proxy or ingress and prevent direct access that bypasses it. The app also enforces workspace and email capacity limits. Check ingress behavior in the intended deployment before making public forms available.
+
 ## Set up Resend
 
 Complete this section when you are ready to enable live CRM email and replies. Leave `EMAIL_MODE=disabled` until you approve a live email test.
@@ -90,7 +95,7 @@ The app uses a fixed 100-message quota per UTC day across broadcasts, journeys, 
 
 A same-day broadcast reserves the reviewed audience within both the local sending hours and a single UTC quota day. At cutoff, unattempted messages are marked missed and attempted messages with unsettled outcomes go to review. Recheck the audience before approving any later attempt.
 
-Review **Campaigns → Delivery** for queued, accepted, and delivered messages. The worker can move sends to later days when the configured window or the daily allowance is full. A message marked **Needs review** requires a check in Resend before you record an accepted provider ID or close the message as failed. Review the existing message before taking further action. Provider acceptance and delivery are reported independently.
+Review **Campaigns → Delivery** for queued, accepted, and delivered messages. The worker can move sends to later days when the configured window or the daily allowance is full. Confirmation and property-proof links expire 48 hours after creation. An expired unattempted message is cancelled and an uncertain earlier attempt goes to review. Owners and managers can open **Needs review** to search and page through unresolved messages. Check Resend before recording an accepted provider ID or closing the message as failed. Provider acceptance and delivery are reported independently.
 
 Pause a journey or stop future sends for a broadcast from the CRM. If you need to stop all dispatch, set `EMAIL_MODE=disabled` and redeploy. Already accepted or in-flight mail may still arrive. Keep queued history and provider receipts for reconciliation. Rotating `APP_LINK_SECRET` invalidates existing confirmation and unsubscribe links. Plan that rotation around active messages.
 

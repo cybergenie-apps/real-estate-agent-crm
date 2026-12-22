@@ -1,4 +1,4 @@
-# Real Estate CRM: Real Estate CRM for Agents and Teams
+# Real Estate CRM for Agents and Teams
 
 A self-hostable workspace for residential agents and small teams. Capture listing inquiries and open-house visits, track buyers and sellers on separate boards, and send permission-based follow-up and market updates.
 
@@ -41,4 +41,4 @@ The hosted setup uses Vercel and Supabase. Resend is needed for live CRM email a
 
 ## Managed software by Cyber Genie
 
-Visit [Cyber Genie](https://getcybergenie.com/) for managed small business software and custom builds.
+Visit [Cyber Genie's Real Estate CRM product page](https://getcybergenie.com/systems/real-estate-crm/) for managed setup and support.

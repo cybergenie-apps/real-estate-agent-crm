@@ -576,6 +576,17 @@ test("delivery review can recover unresolved outcomes older than recent history"
   const oldest = page.getByRole("row").filter({hasText:label+"-1@cedar.example"});
   await expect(oldest).toBeVisible();
   await screenshot(page,"delivery-review-page2");
+  await page.setViewportSize({width:390,height:844});
+  const deliveryRegion = page.getByRole("region",{name:"Delivery messages"});
+  await expect(deliveryRegion).toBeVisible();
+  expect(await deliveryRegion.evaluate(element=>element.scrollWidth>element.clientWidth)).toBeTruthy();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  const reviewAction = oldest.getByRole("button",{name:"Review outcome"});
+  expect(await reviewAction.evaluate(element=>getComputedStyle(element).whiteSpace==="nowrap" && element.getBoundingClientRect().height<60)).toBeTruthy();
+  await reviewAction.scrollIntoViewIfNeeded();
+  await expect(reviewAction).toBeInViewport();
+  await screenshot(page,"delivery-review-mobile-page2");
+  await page.setViewportSize({width:1440,height:920});
   await oldest.getByRole("button",{name:"Review outcome"}).click();
   const dialog = page.getByRole("dialog",{name:"Resolve delivery outcome"});
   await dialog.getByLabel("I checked the provider’s records.").check();

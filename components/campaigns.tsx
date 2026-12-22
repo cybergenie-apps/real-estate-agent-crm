@@ -256,7 +256,7 @@ function Delivery({ data, manager }: { data: Workspace; manager: boolean }) {
       <button className="button small" disabled={busy}>Search</button>
     </form> : <div className="table-tools"><SearchBox label="Search delivery history" value={filter} onChange={setFilter}/><span className="table-count">Latest {data.outbox.length} {data.outbox.length === 1 ? "message" : "messages"}</span></div>}
     {busy && reviewMode && <p className="notice" role="status">Loading delivery reviews…</p>}
-    {mail.length ? <div className="table-scroll"><table><thead><tr><th>Message</th><th>Recipient</th><th>Delivery</th><th>Queued</th>
+    {mail.length ? <div className="table-scroll delivery-table" role="region" aria-label="Delivery messages" tabIndex={0}><table><thead><tr><th>Message</th><th>Recipient</th><th>Delivery</th><th>Queued</th>
       {data.tracking && <th>Engagement</th>}<th><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{mail.map((item) => <tr key={item.id}>
         <td><strong>{item.subject}</strong><small className="capital">{item.kind === "direct" ? "One-to-one" : item.kind}</small></td><td>{item.recipient}</td>

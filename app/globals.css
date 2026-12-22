@@ -155,6 +155,8 @@ label small { font-weight: 450; }
 .compact-select { display: flex; align-items: center; gap: .38rem; color: var(--muted); }
 .compact-select select { margin: 0; width: auto; max-width: 17rem; font-size: .81rem; }
 .table-scroll { overflow-x: auto; }
+.delivery-table table { min-width: 47rem; }
+.delivery-table :is(.badge,.button,.text-button) { white-space: nowrap; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .82rem; }
 th, td { padding: .76rem .83rem; line-height: 1.3; border-top: 1px solid #e7eee8; }
 th { background: #f6f9f5; color: #405c50; font-size: .74rem; font-weight: 760; white-space: nowrap; }

@@ -14,7 +14,10 @@ const config: NextConfig = {
       ],
     }, {
       source: "/:sensitive(confirm|unsubscribe)/:path*",
-      headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" }],
+    }, {
+      source: "/api/preferences/:path*",
+      headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "Cache-Control", value: "private, no-store" }],
     }];
   },
 };

@@ -37,7 +37,10 @@ export async function simulateJourney(sql: Tx, graph: Graph, contactId: string, 
       : "This contact does not currently match the saved segment.";
   }
   const matchesCapture = !graph.property || await matchesProperty(sql,contact.id,graph.property);
-  if (!matchesCapture) notes.push("This contact is outside the selected property audience.");
+  if (!matchesCapture) notes.push("This contact has no verified association with the selected property.");
+  if (graph.property && graph.trigger.kind !== "manual" && matchesCapture && !await matchesProperty(sql,contact.id,graph.property,{})) {
+    trigger += " Automatic property entry requires email-confirmed evidence.";
+  }
   const eligible = matchesCapture && notes.length === 0;
   const steps: Simulation["steps"] = [];
   if (graph.exit && await conditionMatches(sql,contact,graph.exit)) {

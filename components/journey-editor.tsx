@@ -75,7 +75,7 @@ function EnrollmentForm({ journey, data, close }: { journey: JourneyView; data: 
     && (!audience || audience.has(item.id)));
   const rows = eligible.filter((item) => (item.name + " " + item.email).toLowerCase().includes(search.toLowerCase()));
   return <Dialog title="Enroll contacts" close={close}>
-    <div className="dialog-body form-stack"><p>Choose contacts who’ve opted in to receive email from this business.</p>
+    <div className="dialog-body form-stack"><p>Choose contacts who’ve opted in to receive email from this business.{scope && " Property enrollment requires a confirmed or team-recorded association."}</p>
       <SearchBox value={search} onChange={setSearch} label="Find eligible contacts"/>
       <div className="enrollment-choices">{rows.map((contact) => <label key={contact.id} className="check-label">
         <input type="checkbox" checked={selection.includes(contact.id)} onChange={(event) => {

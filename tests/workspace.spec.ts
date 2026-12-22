@@ -353,6 +353,7 @@ test("a mobile open-house visitor becomes a property lead and an approved market
       await guest.getByLabel("Email address").fill(email);
       await guest.getByLabel("Visiting as").selectOption("buyer");
       await guest.getByLabel("Working with an agent?").selectOption("yes");
+      if (!check) await guest.getByRole("checkbox",{name:/Email me a receipt/}).check();
       await guest.getByRole("button",{name:"Check in",exact:true}).click();
       await expect(guest.getByRole("heading",{name:"You’re checked in"})).toBeVisible();
     }
@@ -365,6 +366,14 @@ test("a mobile open-house visitor becomes a property lead and an approved market
     await guest.getByLabel("Preferred showing time").fill(nextWeek + "T11:00");
     await guest.getByRole("button",{name:"Send inquiry"}).click();
     await expect(guest.getByRole("heading",{name:"Thanks for reaching out"})).toBeVisible();
+    await page.goto("/workspace/campaigns");
+    await page.getByRole("button",{name:"Run email simulator"}).click();
+    const proof = page.getByRole("row").filter({hasText:email}).getByRole("link",{name:"Open demo property confirmation"});
+    await expect(proof).toBeVisible();
+    await guest.goto((await proof.getAttribute("href"))!);
+    await expect(guest.getByRole("heading",{name:"Confirm your property inquiry"})).toBeVisible();
+    await guest.getByRole("button",{name:"Confirm property inquiry"}).click();
+    await expect(guest.getByRole("heading",{name:"Property association confirmed"})).toBeVisible();
   } finally { await guest.close(); }
 
   await page.goto("/workspace/leads");
@@ -376,10 +385,17 @@ test("a mobile open-house visitor becomes a property lead and an approved market
   await modal.getByLabel("Showing status").selectOption("confirmed");
   await modal.getByRole("button",{name:"Save",exact:true}).click();
   await expect(page.getByText("Showing confirmed",{exact:true})).toBeVisible();
+  const association = page.locator("article").filter({hasText:"Showing confirmed"}).filter({hasText:guestName});
+  await association.getByRole("button",{name:"Verify property association"}).click();
+  await page.getByRole("dialog",{name:"Verify property association"}).getByLabel("Evidence reference").fill("Synthetic showing request record");
+  await page.getByRole("button",{name:"Record verification"}).click();
+  await expect(association.getByText("Manager verified",{exact:true})).toBeVisible();
+  await screenshot(page,"realtor-property-verification");
 
   await page.getByLabel("Inquiry status").selectOption("All");
   const visit = page.locator("article").filter({hasText:"Open-house check-in"}).filter({hasText:guestName});
   await expect(visit.getByText("Working with an agent",{exact:true})).toBeVisible();
+  await expect(visit.getByText("Email confirmed",{exact:true})).toBeVisible();
   await visit.getByRole("button",{name:"Convert to deal"}).click();
   const convert = page.getByRole("dialog",{name:"Convert to deal"});
   await convert.getByLabel("Deal name").fill("Maple Court follow-up");

@@ -1,4 +1,4 @@
-import type { Member } from "./auth";
+import { requireManager, type Member } from "./auth";
 import { UserError } from "./config";
 import { checkAssignee, contactById, crmAction, logActivity } from "./crm";
 import type { Tx } from "./db";
@@ -18,20 +18,34 @@ export async function createInquiry(sql: Tx, contact: Contact, options: {
 }) {
   const { source, message, ownerId, email, submissionId, actorId, listingId, openHouseId, preferredAt, visitorRole, hasAgent } = options;
   const taskId = await createFollowUp(sql, contact, ownerId);
-  const [inquiry] = await sql`insert into crm.inquiries (contact_id,message,source,owner_id,original_email,submission_id,task_id,listing_id,open_house_id,preferred_at,showing_status,visitor_role,visitor_has_agent)
+  const evidence = listingId ? (actorId ? "member" : "reported") : null;
+  const [inquiry] = await sql`insert into crm.inquiries (contact_id,message,source,owner_id,original_email,submission_id,task_id,listing_id,open_house_id,preferred_at,showing_status,visitor_role,visitor_has_agent,
+      property_evidence,property_verified_at,property_verified_by)
     values (${contact.id},${message},${source},${ownerId},${email},${submissionId ?? null},${taskId},
-      ${listingId ?? null},${openHouseId ?? null},${preferredAt ?? null},${preferredAt ? "requested" : null},${visitorRole ?? null},${hasAgent ?? null}) returning id`;
+      ${listingId ?? null},${openHouseId ?? null},${preferredAt ?? null},${preferredAt ? "requested" : null},${visitorRole ?? null},${hasAgent ?? null},
+      ${evidence},case when ${evidence === "member"} then now() end,${listingId ? actorId ?? null : null}) returning id`;
   await logActivity(sql, contact.id, actorId ?? null, "inquiry", source, message);
   return { id: String(inquiry.id) };
 }
 
-type LeadAction = Extract<Action,{action: "lead.create"|"lead.update"|"lead.convert"}>;
+type LeadAction = Extract<Action,{action: "lead.create"|"lead.update"|"lead.convert"|"lead.verifyProperty"}>;
 export async function leadAction(sql: Tx, member: Member, input: LeadAction) {
   if (input.action === "lead.create") {
     const contact = await contactById(sql, input.contactId);
     if (contact.status === "archived") throw new UserError("Choose an active contact.");
     await checkAssignee(sql, input.ownerId);
     return createInquiry(sql, contact, { ...input, email: contact.email, actorId: member.id });
+  }
+  if (input.action === "lead.verifyProperty") {
+    requireManager(member);
+    const [lead] = await sql`select contact_id,exists(select 1 from crm.verified_property_inquiries v where v.id=i.id) as verified
+      from crm.inquiries i where i.id=${input.id} and listing_id is not null`;
+    if (!lead) throw new UserError("Choose an inquiry linked to a property.",404);
+    if (!lead.verified) {
+      await sql`update crm.inquiries set property_evidence='manager',property_verified_at=now(),property_verified_by=${member.id} where id=${input.id}`;
+      await logActivity(sql, lead.contact_id, member.id, "inquiry", "Property association verified", input.id + " · " + input.evidence);
+    }
+    return {};
   }
   const [lead] = await sql<{ contact_id: string; deal_id: string | null; state: string; owner_id: string | null; task_id: string | null; listing_id: string | null }[]>
     `select contact_id,deal_id,state,owner_id,task_id,listing_id from crm.inquiries where id = ${input.id}`;

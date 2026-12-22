@@ -5,7 +5,7 @@ import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
 import { campaignOutcomes, campaignReport } from "../lib/campaign-report";
 import { demoMode } from "../lib/config";
-import { plainMail } from "../lib/content";
+import { makeToken, plainMail, readToken } from "../lib/content";
 import { crmAction } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import type { Action, Graph } from "../lib/domain";
@@ -21,6 +21,7 @@ assert.ok(demoMode(),"Use the isolated synthetic workspace.");
 const db = database();
 const [owner] = await db<Member[]>`select id,name,role from crm.members where role='owner'`;
 const [staff] = await db<Member[]>`select id,name,role from crm.members where role='staff'`;
+const [manager] = await db<Member[]>`select id,name,role from crm.members where role='manager'`;
 const [buyer] = await db<{id:string}[]>`select id from crm.stages where pipeline='buyer' and outcome='open' order by position limit 1`;
 const [seller] = await db<{id:string}[]>`select id from crm.stages where pipeline='seller' and outcome='open' order by position limit 1`;
 const [won] = await db<{id:string}[]>`select id from crm.stages where pipeline='buyer' and outcome='won' limit 1`;
@@ -58,6 +59,18 @@ try {
   assert.equal(visit.visitor_role,"buyer");
   assert.equal(visit.visitor_has_agent,false);
   assert.equal((await db`select owner_id from crm.contacts where id=${visit.contact_id}`)[0].owner_id,staff.id);
+  async function mailToken(email: string, kind: "receipt"|"confirmation") {
+    const [{body}] = await db`select payload->>'text' as body from crm.outbox where kind=${kind} and recipient=${email} order by created_at desc,id limit 1`;
+    const token = /\/confirm\/([\w.-]+)/.exec(String(body))?.[1];
+    assert.ok(token);
+    return token;
+  }
+  const receiptProof = await mailToken(visitor,"receipt");
+  await assert.rejects(updatePreference(receiptProof,"confirm"),/invalid or expired/);
+  await updatePreference(receiptProof,"property");
+  assert.deepEqual((await db`select i.property_evidence,c.opted_in from crm.inquiries i join crm.contacts c on c.id=i.contact_id where i.id=${visit.id}`)[0],
+    {property_evidence:"email",opted_in:false});
+  assert.equal((await db`select count(*)::int as total from crm.events where kind='property.received' and contact_id=${visit.contact_id}`)[0].total,0);
   const [primary] = await db`insert into crm.contacts (name,email) values ('Primary fixture',${address("primary")}) returning id`;
   await db`insert into crm.contacts (name,email,opted_in,status,merged_into_id) values
     ('Permitted fixture',${address("permitted")},true,'lead',null),
@@ -119,6 +132,8 @@ try {
   const before = await db`select count(*)::int as total from crm.events where contact_id=${visit.contact_id}`;
   assert.deepEqual((await invoke({action:"permission.import",csv,previewToken:permission.previewToken,verified:true}) as {imported:number}).imported,1);
   assert.deepEqual(await db`select count(*)::int as total from crm.events where contact_id=${visit.contact_id}`,before);
+  await updatePreference(receiptProof,"property");
+  assert.deepEqual(await db`select count(*)::int as total from crm.events where contact_id=${visit.contact_id}`,before);
   const [proof] = await db`select opted_in,evidence_reference,actor_id from crm.consent_history where contact_id=${visit.contact_id}`;
   assert.deepEqual(proof,{opted_in:true,evidence_reference:"Permission record unit-1",actor_id:owner.id});
   await invoke({action:"contact.consent",id:visit.contact_id,optedIn:false,source:"Withdrew permission",effectiveOn:proofDate});
@@ -148,13 +163,10 @@ try {
   const otherEvent = getId(await invoke({action:"openHouse.save",listingId:listing,published:true,startsAt:now.toISOString(),endsAt:future.toISOString()}));
   const [{slug: otherSlug}] = await db`select slug from crm.open_houses where id=${otherEvent}`;
   const olderEmail = address("before-activation");
-  const optInVisit = (email: string, propertySlug: string) =>
-    submitInquiry({...input,email,propertySlug,receipt:false,optIn:true,submissionId:randomUUID()},null,new Date());
+  const optInVisit = (email: string, propertySlug: string, receipt = false) =>
+    submitInquiry({...input,email,propertySlug,receipt,optIn:true,submissionId:randomUUID()},null,new Date());
   async function confirm(email: string) {
-    const [{body}] = await db`select payload->>'text' as body from crm.outbox where kind='confirmation' and recipient=${email}`;
-    const token = /\/confirm\/([\w.-]+)/.exec(String(body))?.[1];
-    assert.ok(token);
-    await updatePreference(token,"confirm");
+    await updatePreference(await mailToken(email,"confirmation"),"confirm");
   }
   await optInVisit(olderEmail,slug);
   const autoGraph: Graph = {...graph, trigger:{kind:"property.received"}};
@@ -169,21 +181,103 @@ try {
   await optInVisit(optedAlready,slug);
   const newGuest = address("opt-in-after-check-in");
   const otherGuest = address("other-event");
-  await optInVisit(newGuest,slug);
+  await optInVisit(newGuest,slug,true);
+  await updatePreference(await mailToken(newGuest,"receipt"),"property");
   await optInVisit(otherGuest,otherSlug);
   await planWork(new Date());
   const enrollmentEmails = async () => (await db<{email:string}[]>`select c.email from crm.enrollments e join crm.contacts c on c.id=e.contact_id
     where e.journey_id=${auto} order by c.email`).map((row) => row.email);
-  assert.deepEqual(await enrollmentEmails(),[optedAlready]);
+  assert.deepEqual(await enrollmentEmails(),[]);
+  await submitInquiry({...input,email:optedAlready,propertySlug:slug,receipt:true,optIn:false,submissionId:randomUUID()},null,new Date());
+  const repeatProof = await mailToken(optedAlready,"receipt");
+  await Promise.all([updatePreference(repeatProof,"property"),updatePreference(repeatProof,"property")]);
   await confirm(newGuest);
   await confirm(otherGuest);
   await confirm(olderEmail);
   await confirm(newGuest);
   await planWork(new Date(Date.now()+100));
   assert.deepEqual(await enrollmentEmails(),[optedAlready,newGuest].sort());
+  // Legacy opt-in links do not attest to an inquiry, even after another check-in.
+  const legacyEmail = address("legacy-property");
+  await optInVisit(legacyEmail,slug);
+  const newLink = readToken(await mailToken(legacyEmail,"confirmation"),"confirm");
+  const legacyLink = makeToken({...newLink,propertyLabel:undefined});
+  await db`update crm.inquiries set property_evidence=null where id=${newLink.inquiryId!}`;
+  await optInVisit(legacyEmail,slug);
+  await updatePreference(legacyLink,"confirm");
+  assert.deepEqual((await db`select i.property_evidence,c.opted_in from crm.inquiries i join crm.contacts c on c.id=i.contact_id
+    where i.id=${newLink.inquiryId!}`)[0],{property_evidence:null,opted_in:true});
+  await planWork(new Date(Date.now()+100));
+  assert.deepEqual(await enrollmentEmails(),[optedAlready,newGuest].sort());
   assert.equal((await db`select count(*)::int as count from crm.events e join crm.contacts c on c.id=e.contact_id
     where e.kind='property.received' and c.email=${newGuest}`)[0].count,1);
-  console.log("Verified event-scoped automatic follow-up, double opt-in, retry safety, and no replay of visits from before activation.");
+  assert.equal((await db`select count(*)::int as count from crm.events e join crm.contacts c on c.id=e.contact_id
+    where e.kind='property.received' and c.email=${optedAlready}`)[0].count,1);
+
+  const reviewedEmail = address("reviewed-association"), unverifiedEmail = address("reported-association");
+  const propertyTag = "property-proof-" + suffix;
+  await db`insert into crm.contacts (name,email,opted_in,tags) values
+    ('Review fixture',${reviewedEmail},true,array[${propertyTag}::text]),('Reported fixture',${unverifiedEmail},true,array[${propertyTag}::text])`;
+  for (const email of [reviewedEmail,unverifiedEmail]) await optInVisit(email,slug);
+  const [reviewed] = await db`select i.id,i.contact_id from crm.inquiries i join crm.contacts c on c.id=i.contact_id where c.email=${reviewedEmail}`;
+  await db`update crm.inquiries set property_evidence=null where id=${reviewed.id}`;
+  await db`insert into crm.events (contact_id,kind,detail)
+    select contact_id,'property.received',jsonb_build_object('inquiryId',id,'inquiredAt',created_at,'listingId',listing_id,
+      'openHouseId',open_house_id,'email',original_email) from crm.inquiries where id=${reviewed.id}`;
+  const propertySegment = getId(await invoke({action:"segment.save",name:"Property evidence audience",filter:{tags:[propertyTag],status:null}}));
+  const propertyBroadcast = getId(await invoke({action:"broadcast.save",name:"Property review fixture",segmentId:propertySegment,
+    templateId:template,property:{kind:"open-house",id:event}}));
+  const candidate = {id:propertyBroadcast,scheduledAt:"2031-05-06T17:00:00Z"};
+  const beforeReview = await invoke({action:"broadcast.preview",...candidate}) as {entries:{email:string;reason:string}[];total:number;previewToken:string};
+  assert.equal(beforeReview.total,0);
+  assert.ok(beforeReview.entries.every((row) => row.reason === "Property association unverified"));
+  assert.deepEqual(await invoke({action:"journey.enroll",id:journey,contactIds:[reviewed.contact_id]},new Date(),manager),{enrolled:0,skipped:1});
+  const verify = {action:"lead.verifyProperty",id:reviewed.id,evidence:"Synthetic inquiry record"} as const;
+  await assert.rejects(invoke(verify,new Date(),staff),/manager/);
+  await invoke(verify,new Date(),manager);
+  const [attribution] = await db`select property_evidence,property_verified_by from crm.inquiries where id=${reviewed.id}`;
+  assert.deepEqual(attribution,{property_evidence:"manager",property_verified_by:manager.id});
+  assert.equal((await db`select count(*)::int as total from crm.activity where contact_id=${reviewed.contact_id} and actor_id=${manager.id}
+    and title='Property association verified' and detail like '%Synthetic inquiry record%'`)[0].total,1);
+  const reviewedAudience = await invoke({action:"broadcast.preview",...candidate}) as typeof beforeReview;
+  assert.equal(reviewedAudience.total,1);
+  await assert.rejects(invoke({action:"broadcast.approve",...candidate,previewToken:beforeReview.previewToken}),/fresh preview/);
+  await invoke({action:"broadcast.approve",...candidate,previewToken:reviewedAudience.previewToken});
+  await planWork(new Date());
+  assert.deepEqual(await enrollmentEmails(),[optedAlready,newGuest].sort());
+  assert.deepEqual(await invoke({action:"journey.enroll",id:journey,contactIds:[reviewed.contact_id]},new Date(),manager),{enrolled:1,skipped:0});
+
+  const triggerTag = "property-entry-" + suffix;
+  const taggedJourney = getId(await invoke({action:"journey.save",name:"Property tag journey",
+    graph:{...graph,trigger:{kind:"tag.added",value:triggerTag}}}));
+  await invoke({action:"journey.publish",id:taggedJourney},new Date());
+  const [confirmedContact] = await db`select id from crm.contacts where email=${optedAlready}`;
+  const lateEmail = address("later-proof");
+  const [lateContact] = await db`insert into crm.contacts (name,email,opted_in) values ('Later proof fixture',${lateEmail},true) returning id`;
+  await submitInquiry({...input,email:lateEmail,receipt:true,submissionId:randomUUID()},null,new Date());
+  await invoke({action:"contact.bulk",ids:[reviewed.contact_id,confirmedContact.id,lateContact.id],change:{kind:"tags",tags:[triggerTag]}},new Date());
+  await updatePreference(await mailToken(lateEmail,"receipt"),"property");
+  await planWork(new Date(Date.now()+100));
+  assert.deepEqual((await db`select contact_id from crm.enrollments where journey_id=${taggedJourney}`).map((row)=>row.contact_id),[confirmedContact.id]);
+
+  const changedEmail = address("old-address");
+  await submitInquiry({...input,email:changedEmail,propertySlug:otherSlug,receipt:true,submissionId:randomUUID()},null,new Date());
+  const staleProof = await mailToken(changedEmail,"receipt");
+  await db`update crm.contacts set email=${address("new-address")} where email=${changedEmail}`;
+  await assert.rejects(updatePreference(staleProof,"property"),/older email address/);
+  const withdrawnEmail = address("withdrawn-association");
+  const [withdrawn] = await db`insert into crm.contacts (name,email,opted_in) values ('Withdrawal fixture',${withdrawnEmail},true) returning id`;
+  await submitInquiry({...input,email:withdrawnEmail,propertySlug:slug,receipt:true,submissionId:randomUUID()},null,new Date());
+  const withdrawnProof = await mailToken(withdrawnEmail,"receipt");
+  await invoke({action:"contact.consent",id:withdrawn.id,optedIn:false,source:"Synthetic withdrawal",effectiveOn:proofDate});
+  await updatePreference(withdrawnProof,"property");
+  assert.equal((await db`select opted_in from crm.contacts where id=${withdrawn.id}`)[0].opted_in,false);
+  assert.equal((await db`select count(*)::int as total from crm.events where contact_id=${withdrawn.id} and kind='property.received'`)[0].total,0);
+  const manual = getId(await invoke({action:"lead.create",contactId:withdrawn.id,ownerId:staff.id,source:"Phone inquiry",
+    message:"Synthetic follow-up",listingId:listing},new Date(),staff));
+  assert.deepEqual((await db`select property_evidence,property_verified_by from crm.inquiries where id=${manual}`)[0],
+    {property_evidence:"member",property_verified_by:staff.id});
+  console.log("Verified property association, separate email permission, authorized review, and event-scoped follow-up.");
 
   const [suppressedContact] = await db`select c.id as contact_id,i.id as inquiry_id from crm.contacts c join crm.inquiries i on i.contact_id=c.id where c.email=${otherGuest}`;
   await db`insert into crm.suppression (email,reason) values (${otherGuest},'bounced')`;

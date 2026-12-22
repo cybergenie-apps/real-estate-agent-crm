@@ -93,14 +93,15 @@ async function publishJourney(sql: Tx, id: string, now: Date) {
   return { id, versionId: version.id };
 }
 
-export async function enroll(sql: Tx, journey: Pick<Journey, "id" | "current_version_id">, graph: Graph, contactId: string, now: Date, eventId?: string, dealId?: string) {
+export async function enroll(sql: Tx, journey: Pick<Journey, "id" | "current_version_id">, graph: Graph, contactId: string, now: Date,
+  event?: {id:string; dealId?:string}) {
   const start = graph.nodes.find((node) => node.kind === "start");
   if (!start || !journey.current_version_id) return false;
-  if (graph.property && !(await matchesProperty(sql,contactId,graph.property))) return false;
+  if (graph.property && !(await matchesProperty(sql,contactId,graph.property,event ? {eventId:event.id} : undefined))) return false;
   const [row] = await sql`insert into crm.enrollments (journey_id,version_id,contact_id,event_id,node_id,due_at,created_at,deal_id)
-    values (${journey.id},${journey.current_version_id},${contactId},${eventId ?? null},${start.id},${now},${now},${dealId ?? null})
+    values (${journey.id},${journey.current_version_id},${contactId},${event?.id ?? null},${start.id},${now},${now},${event?.dealId ?? null})
     on conflict do nothing returning id`;
-  if (row) await journal(sql,row.id,start.id,"enrolled",eventId ? "CRM trigger" : "Manual enrollment",now);
+  if (row) await journal(sql,row.id,start.id,"enrolled",event ? "CRM trigger" : "Manual enrollment",now);
   return !!row;
 }
 
@@ -122,7 +123,9 @@ async function audience(sql: Tx, id: string, scheduledAt: string | null, now: Da
   const property = scope ? await propertyContext(sql,scope,config.timezone) : undefined;
   if (needsProperty(template,property)) throw new UserError("Bind the broadcast to the listing or open house used by its template.");
   const capacity = await broadcastCapacity(sql,now,scheduledAt ? new Date(scheduledAt) : now,config);
-  const candidates = await sql<(Contact & { suppressed: boolean; reserved: boolean })[]>`select c.*, s.email is not null as suppressed,
+  const candidates = await sql<(Contact & { suppressed: boolean; reserved: boolean; property_verified:boolean })[]>`select c.*, s.email is not null as suppressed,
+      ${scope ? sql`exists(select 1 from crm.verified_property_inquiries v where v.contact_id=c.id
+        and ${scope.kind === "listing" ? sql("listing_id") : sql("open_house_id")}=${scope.id})` : sql`true`} as property_verified,
       exists(select 1 from crm.marketing_slots m join crm.outbox o on o.id=m.message_id
         where m.day=${capacity.local} and m.recipient=c.email and (o.first_attempt_at is not null or o.state in ('queued','sending'))) as reserved
     from crm.contacts c left join crm.suppression s on s.email = c.email
@@ -131,8 +134,8 @@ async function audience(sql: Tx, id: string, scheduledAt: string | null, now: Da
     order by c.created_at, c.id`;
   const entries = candidates.filter((contact) => matchesSegment(contact, filter)).map((contact) => ({
     id: contact.id, name: contact.name, email: contact.email,
-    reason: !contact.email ? "No email address" : contact.suppressed ? "Suppressed" : !contact.opted_in ? "No marketing permission"
-      : contact.reserved ? "Already scheduled or attempted that day" : "Eligible",
+    reason: !contact.email ? "No email address" : contact.suppressed ? "Suppressed" : !contact.property_verified ? "Property association unverified"
+      : !contact.opted_in ? "No marketing permission" : contact.reserved ? "Already scheduled or attempted that day" : "Eligible",
   }));
   const eligible = entries.filter((entry) => entry.reason === "Eligible");
   const fingerprint = createHash("sha256").update(JSON.stringify({ broadcast,filter,template,entries,scheduledAt,config,property,

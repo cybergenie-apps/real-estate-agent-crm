@@ -132,6 +132,7 @@ function BroadcastReview({ broadcast, data, manager, close }: { broadcast: Broad
   return <Dialog title={broadcast.status === "draft" ? "Review broadcast audience" : "Approved audience"} close={close} wide>
     <div className="dialog-body form-stack"><h3>{broadcast.name}</h3>
       {broadcast.status === "draft" ? <>
+        {(broadcast.listing_id || broadcast.open_house_id) && <p>Property audiences require a confirmed or team-recorded association. Older records may have unknown verification.</p>}
         <label>Send after <small>Optional · {data.settings.timezone}</small><input type="datetime-local" value={when}
           onChange={(event) => { setWhen(event.target.value); setView(undefined); }}/></label>
         {error && <p role="alert" className="form-error">{error}</p>}
@@ -241,7 +242,7 @@ function Delivery({ data, manager }: { data: Workspace; manager: boolean }) {
         <td>{manager && item.state === "review" && <button className="button small" onClick={() => setResolving(item)}>Review outcome</button>}
           {data.mode === "demo" && item.state === "simulated" && ["journey", "broadcast", "reply", "direct"].includes(item.kind) &&
             <button className="button small" onClick={() => run({ action: "demo.reply", id: item.id }, "Incoming reply simulated")}>Simulate reply</button>}
-          {item.demo_link && <a className="text-button" href={item.demo_link} target="_blank" rel="noreferrer">Open demo confirmation</a>}</td>
+          {item.demo_link && <a className="text-button" href={item.demo_link} target="_blank" rel="noreferrer">{item.kind === "receipt" ? "Open demo property confirmation" : "Open demo confirmation"}</a>}</td>
       </tr>)}</tbody></table></div> : <Empty>No matching messages.</Empty>}
   </div>
   {resolving && <Dialog title="Resolve delivery outcome" close={() => setResolving(null)}><EditorForm close={() => setResolving(null)}

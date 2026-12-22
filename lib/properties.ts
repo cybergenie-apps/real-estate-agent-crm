@@ -7,6 +7,7 @@ import type { Action, PropertyScope } from "./domain";
 export type Listing = { id: string; slug: string; title: string; address: string; owner_id: string | null; published: boolean };
 export type OpenHouse = { id: string; slug: string; listing_id: string; starts_at: string; ends_at: string; published: boolean };
 export type PropertyContext = { address: string; eventDate?: string };
+export type PropertyEvidence = "reported" | "email" | "member" | "manager";
 export type PublicProperty = Pick<Listing,"id"|"slug"|"title"|"address"|"owner_id"> & {
   open_house_id: string | null; starts_at: Date | null; ends_at: Date | null;
 };
@@ -72,9 +73,11 @@ export async function propertyAction(sql: Tx, member: Member, input: PropertyAct
   return { id: String(row.id) };
 }
 
-export async function matchesProperty(sql: Tx, contactId: string, scope: PropertyScope) {
+export async function matchesProperty(sql: Tx, contactId: string, scope: PropertyScope, emailProof?: {eventId?: string}) {
   const column = scope.kind === "listing" ? sql("listing_id") : sql("open_house_id");
-  return (await sql`select 1 from crm.inquiries where contact_id=${contactId} and ${column}=${scope.id} limit 1`).length > 0;
+  return (await sql`select 1 from crm.verified_property_inquiries where contact_id=${contactId} and ${column}=${scope.id}
+    ${emailProof ? sql`and property_evidence='email'` : sql``}
+    ${emailProof?.eventId ? sql`and property_verified_at<=(select happened_at from crm.events where id=${emailProof.eventId})` : sql``} limit 1`).length > 0;
 }
 
 export function storedScope(record: { listing_id: string | null; open_house_id: string | null }): PropertyScope | undefined {

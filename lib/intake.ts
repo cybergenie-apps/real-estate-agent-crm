@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { appOrigin, emailMode, UserError } from "./config";
-import { contactById, contactChanged, saveConsent } from "./crm";
+import { contactById, contactChanged, logActivity, saveConsent } from "./crm";
 import { lockWorkspace, transaction, type Tx } from "./db";
 import { email, id, name, visitorRole, type Contact } from "./domain";
-import { makeToken, plainMail, readToken } from "./content";
+import { confirmationValidityMs, makeToken, plainMail, readToken } from "./content";
 import { enqueue } from "./outbox";
 import { createInquiry } from "./leads";
-import { publicProperty } from "./properties";
+import { publicProperty, type PropertyEvidence } from "./properties";
 
 export const intakeInput = z.object({
   submissionId: id, name, email, phone: z.string().trim().max(60).default(""),
@@ -27,10 +27,34 @@ async function useRate(sql: Tx, bucket: string, spanSeconds: number, max: number
 async function recordPropertyEntry(sql: Tx, contact: Contact, inquiryId: string) {
   await sql`insert into crm.events (contact_id,kind,detail)
     select contact_id,'property.received',jsonb_build_object('inquiryId',id,'inquiredAt',created_at,
-      'listingId',listing_id,'openHouseId',open_house_id,'email',original_email)
+      'listingId',listing_id,'openHouseId',open_house_id,'email',original_email,'propertyEvidence','email')
     from crm.inquiries where id=${inquiryId} and contact_id=${contact.id} and original_email=${contact.email}
-      and listing_id is not null and submission_id is not null
+      and listing_id is not null and submission_id is not null and property_evidence='email'
     on conflict do nothing`;
+}
+
+function confirmationLink(purpose: "confirm"|"property", contact: Contact, now: Date, inquiryId?: string, propertyLabel?: string) {
+  const token = makeToken({ purpose, contactId:contact.id, email:contact.email, inquiryId,propertyLabel,
+    issuedAt:now.getTime(),expiresAt:now.getTime()+confirmationValidityMs });
+  return appOrigin() + "/confirm/" + token;
+}
+
+async function verifyPropertyEmail(sql: Tx, contact: Contact, inquiryId: string) {
+  const [inquiry] = await sql<{property_evidence:PropertyEvidence|null}[]>`select property_evidence from crm.inquiries
+    where id=${inquiryId} and contact_id=${contact.id} and original_email=${contact.email} and listing_id is not null and submission_id is not null`;
+  if (!inquiry) return undefined;
+  if (inquiry.property_evidence === "reported" || inquiry.property_evidence === null) {
+    await sql`update crm.inquiries set property_evidence='email',property_verified_at=clock_timestamp() where id=${inquiryId}`;
+    await logActivity(sql,contact.id,null,"inquiry","Property email confirmed",inquiryId);
+  }
+  return inquiry.property_evidence;
+}
+
+async function recordEligiblePropertyEntry(sql: Tx, contact: Contact, inquiryId: string, issuedAt: number, previous: PropertyEvidence|null|undefined, newConsent = false) {
+  if ((previous === null || previous === "reported" || (newConsent && previous === "email")) && !(await sql`select 1 from crm.consent_history
+      where email=${contact.email} and not opted_in and recorded_at>${new Date(issuedAt)} limit 1`).length) {
+    await recordPropertyEntry(sql,contact,inquiryId);
+  }
 }
 
 export async function submitInquiry(input: z.infer<typeof intakeInput>, address: string | null, now = new Date()) {
@@ -63,22 +87,32 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
     const candidates = [primary.owner_id,property?.owner_id].filter((person): person is string => !!person);
     const active = candidates.length ? await sql<{id:string}[]>`select id from crm.members where active and id in ${sql(candidates)}` : [];
     const ownerId = candidates.find((person) => active.some((member) => member.id === person)) ?? null;
-    const [visit] = property?.open_house_id ? await sql<{id:string; confirmation_queued:boolean; receipt_queued:boolean}[]>`
-      select id,confirmation_queued,receipt_queued from crm.inquiries where open_house_id=${property.open_house_id} and contact_id=${primary.id}
+    const [visit] = property?.open_house_id ? await sql<{id:string; confirmation_queued:boolean; receipt_queued:boolean; original_email:string; property_evidence:PropertyEvidence|null}[]>`
+      select id,confirmation_queued,receipt_queued,original_email,property_evidence from crm.inquiries where open_house_id=${property.open_house_id} and contact_id=${primary.id}
       order by created_at,id limit 1` : [];
     const inquiry = visit ?? await createInquiry(sql, primary, { source, message: input.message,
       email: input.email, submissionId: input.submissionId, ownerId, listingId: property?.id,
       openHouseId: property?.open_house_id, preferredAt: input.preferredAt, visitorRole:input.visitorRole, hasAgent:input.hasAgent });
     const mailAllowed = primary.id === contact.id && contact.status !== "archived" && emailMode() !== "disabled"
       && !(await sql`select 1 from crm.suppression where email = ${contact.email}`).length;
-    if (property && !visit && contact.opted_in && mailAllowed) await recordPropertyEntry(sql,contact,inquiry.id);
+    const propertyInquiryId = property && (!visit || visit.original_email === input.email) ? inquiry.id : undefined;
+    const needsProof = !!propertyInquiryId && (!visit?.property_evidence || visit.property_evidence === "reported");
+    const [business] = await sql<{name:string;timezone:string}[]>`select name,timezone from crm.settings`;
+    const propertyLabel = propertyInquiryId && property ? property.address + (property.starts_at
+      ? " · Open house on " + new Intl.DateTimeFormat("en-US",{dateStyle:"long",timeStyle:"short",timeZone:business.timezone}).format(property.starts_at) : "") : undefined;
     let receiptQueued = !!visit?.receipt_queued;
+    if (input.receipt && needsProof && receiptQueued && mailAllowed) {
+      const [recent] = await sql`select 1 from crm.outbox where kind='receipt' and inquiry_id=${inquiry.id} and recipient=${contact.email}
+        and created_at>${new Date(now.getTime()-confirmationValidityMs)} and state not in ('cancelled','failed','suppressed','bounced','complained','missed') limit 1`;
+      receiptQueued = !!recent;
+    }
     if (input.receipt && !receiptQueued && mailAllowed && await useRate(sql, "receipt-email:" + contact.email,86400,3,now)
       && await useRate(sql,"receipt-workspace",86400,80,now)) {
-      const [business] = await sql`select name from crm.settings`;
-      const body = "Thank you for reaching out to " + business.name + (property ? " about " + property.address : "") +
+      let body = "Thank you for reaching out to " + business.name + (property ? " about " + property.address : "") +
         ". We received your " + (property?.open_house_id ? "open-house check-in." : input.preferredAt ? "showing request. Your time is pending confirmation." : "inquiry.");
-      await enqueue(sql,{kind:"receipt",contactId:contact.id,mail:plainMail(contact.email,"We received your request",body),now});
+      if (needsProof) body += "\n\nConfirm your inquiry for " + propertyLabel + " here:\n\n" + confirmationLink("property",contact,now,propertyInquiryId,propertyLabel);
+      await enqueue(sql,{kind:"receipt",contactId:contact.id,inquiryId:needsProof ? inquiry.id : undefined,
+        mail:plainMail(contact.email,"We received your request",body),now});
       await sql`update crm.inquiries set receipt_queued=true where id=${inquiry.id}`;
       receiptQueued = true;
     }
@@ -87,11 +121,8 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
     if (input.optIn && !contact.opted_in && mailAllowed
       && await useRate(sql, "confirm-email:" + contact.email, 86400, 1, now)
       && await useRate(sql, "confirm-workspace", 86400, 80, now)) {
-      const token = makeToken({ purpose: "confirm", contactId: contact.id, email: contact.email, issuedAt: now.getTime(),
-        inquiryId:property ? inquiry.id : undefined,
-        expiresAt: now.getTime() + 48 * 3600 * 1000 });
-      const [business] = await sql`select name from crm.settings`;
-      const body = "You asked to receive updates from " + business.name + ". Confirm that request here:\n\n" + appOrigin() + "/confirm/" + token
+      const body = "You asked to receive updates from " + business.name + (propertyLabel ? " and submitted an inquiry for " + propertyLabel : "")
+        + ". Confirm " + (propertyLabel ? "both requests" : "that request") + " here:\n\n" + confirmationLink("confirm",contact,now,propertyInquiryId,propertyLabel)
         + "\n\nIf you did not ask for updates, you can ignore this email.";
       await enqueue(sql, { kind: "confirmation", contactId: contact.id, mail: plainMail(contact.email, "Confirm your email preferences", body), now });
       await sql`update crm.inquiries set confirmation_queued = true where id = ${inquiry.id}`;
@@ -103,9 +134,9 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
   return result;
 }
 
-export async function updatePreference(value: string, mode: "confirm" | "unsubscribe") {
+export async function updatePreference(value: string, mode: "confirm" | "unsubscribe" | "property") {
   const token = readToken(value, mode);
-  if (!token.contactId || !token.email) throw new UserError("This link is invalid or expired.");
+  if (!token.contactId || !token.email || (mode === "property" && (!token.inquiryId || !token.propertyLabel || !token.expiresAt))) throw new UserError("This link is invalid or expired.");
   await transaction(async (sql) => {
     await lockWorkspace(sql);
     let contact = await contactById(sql, token.contactId!);
@@ -116,7 +147,7 @@ export async function updatePreference(value: string, mode: "confirm" | "unsubsc
       messageId = outbound?.id ?? null;
     }
     if (contact.email !== token.email) {
-      if (mode === "confirm") throw new UserError("This link belongs to an older email address.");
+      if (mode !== "unsubscribe") throw new UserError("This link belongs to an older email address.");
       const [sameAddress] = await sql<Contact[]>`select * from crm.contacts where email = ${token.email ?? null}`;
       if (sameAddress) contact = sameAddress;
       else {
@@ -127,9 +158,26 @@ export async function updatePreference(value: string, mode: "confirm" | "unsubsc
         return;
       }
     }
+    if (mode === "property") {
+      if (contact.status === "archived" || (await sql`select 1 from crm.suppression where email=${contact.email}`).length) {
+        throw new UserError("This link is invalid or expired.");
+      }
+      const previous = await verifyPropertyEmail(sql,contact,token.inquiryId!);
+      if (previous === undefined) throw new UserError("This link is invalid or expired.");
+      if (contact.opted_in) await recordEligiblePropertyEntry(sql,contact,token.inquiryId!,token.issuedAt,previous);
+      return;
+    }
     if (mode === "confirm") {
       const [newer] = await sql`select 1 from crm.consent_history where contact_id = ${contact.id} and recorded_at > ${new Date(token.issuedAt)} limit 1`;
       if (newer && !contact.opted_in) throw new UserError("This confirmation link has expired.");
+      const newConsent = !contact.opted_in;
+      // Older subscription links remain permission-only, even when they contained an inquiry ID.
+      const inquiryId = token.propertyLabel ? token.inquiryId : undefined;
+      const previous = inquiryId && contact.status !== "archived" && !(await sql`select 1 from crm.suppression where email=${contact.email}`).length
+        ? await verifyPropertyEmail(sql,contact,inquiryId) : undefined;
+      if (newConsent) await saveConsent(sql,contact,true,"Website confirmation",new Date(),null,true);
+      if (inquiryId) await recordEligiblePropertyEntry(sql,contact,inquiryId,token.issuedAt,previous,newConsent);
+      return;
     }
     if (mode === "unsubscribe" && !contact.opted_in) {
       await sql`update crm.outbox set state = 'cancelled' where contact_id = ${contact.id} and kind = 'confirmation' and state = 'queued'`;
@@ -137,8 +185,6 @@ export async function updatePreference(value: string, mode: "confirm" | "unsubsc
       if (last && !last.opted_in && !(await sql`select 1 from crm.outbox where contact_id = ${contact.id}
           and kind = 'confirmation' and created_at > (select max(recorded_at) from crm.consent_history where contact_id = ${contact.id}) limit 1`).length) return;
     }
-    if (mode === "confirm" && contact.opted_in) return;
-    await saveConsent(sql, contact, mode === "confirm", mode === "confirm" ? "Website confirmation" : "Unsubscribe link", new Date(), null, mode === "confirm", messageId);
-    if (mode === "confirm" && token.inquiryId) await recordPropertyEntry(sql,contact,token.inquiryId);
+    await saveConsent(sql,contact,false,"Unsubscribe link",new Date(),null,false,messageId);
   });
 }

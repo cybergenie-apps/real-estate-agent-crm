@@ -1,4 +1,4 @@
-import type { Listing, OpenHouse } from "./properties";
+import type { Listing, OpenHouse, PropertyEvidence } from "./properties";
 import type { PipelineKind, PropertyScope, VisitorRole } from "./domain";
 import { cache } from "react";
 import { demoMode, emailMode } from "./config";
@@ -19,7 +19,8 @@ export type Task = { id: string; title: string; contact_id: string | null; deal_
 export type Lead = { id: string; contact_id: string; message: string; source: string; original_email: string; owner_id: string | null;
   state: "new" | "working" | "converted" | "closed"; deal_id: string | null; created_at: string; resolution_note: string; resolved_at: string | null;
   listing_id: string | null; open_house_id: string | null; preferred_at: string | null; confirmed_at: string | null;
-  showing_status: "requested"|"confirmed"|"completed"|"cancelled"|null; visitor_role: VisitorRole | null; visitor_has_agent: boolean | null };
+  showing_status: "requested"|"confirmed"|"completed"|"cancelled"|null; visitor_role: VisitorRole | null; visitor_has_agent: boolean | null;
+  property_evidence:PropertyEvidence|null; property_verified:boolean; property_verified_at:string|null; property_verified_by:string|null };
 export type ContactContext = { id:string; kind:"inquiry"|"deal"; label:string; at:string };
 export type ContactView = Omit<Contact, "created_at"> & { created_at: string; suppressed: boolean };
 export type TimelineItem = { id: string; contact_id: string; kind: string; title: string; detail: string; created_at: string };
@@ -75,7 +76,7 @@ export const readWorkspace = cache(async (section: Section, contactId?: string):
     (campaigns || details) ? sql<EmailView[]>`select id,contact_id,kind,recipient,state,note,next_at,payload->>'subject' as subject,
         created_at,opened_at,clicked_at,broadcast_id,provider_id,
         case when ${details} and kind in ('direct','reply') then payload->>'text' end as body,
-        case when ${demo} and kind='confirmation' and state='simulated' then
+        case when ${demo} and (kind='confirmation' or (kind='receipt' and inquiry_id is not null)) and state='simulated' then
           substring(payload->>'text' from 'https?://[^[:space:]]+/confirm/[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+') end as demo_link
       from crm.outbox ${details ? sql`where contact_id = ${contactId ?? null} or contact_id in (select id from crm.contacts where merged_into_id=${contactId ?? null})` : sql``}
       order by created_at desc,id desc ${campaigns ? sql`limit 500` : sql``}` : [],
@@ -87,13 +88,14 @@ export const readWorkspace = cache(async (section: Section, contactId?: string):
     sql<{ total: number }[]>`select count(*)::int as total from crm.inbound where state = 'review'`,
     leadsPage || reports || section === "today" ? sql<Lead[]>`select id,contact_id,${leadsPage ? sql`message` : sql`'' as message`},
       source,original_email,owner_id,state,deal_id,created_at,resolution_note,resolved_at,listing_id,open_house_id,preferred_at,
-      confirmed_at,showing_status,visitor_role,visitor_has_agent from crm.inquiries order by created_at desc,id` : [],
+      confirmed_at,showing_status,visitor_role,visitor_has_agent,property_evidence,property_verified_at,property_verified_by,
+      exists(select 1 from crm.verified_property_inquiries v where v.id=i.id) as property_verified from crm.inquiries i order by created_at desc,id` : [],
     people || campaigns || section === "companies" || section === "pipeline" || section === "today" || section === "settings"
       ? sql<CustomField[]>`select * from crm.custom_fields order by entity,label,key` : [],
     (sales || leadsPage || campaigns || reports || section === "listings") ? sql<Listing[]>`select id,slug,title,address,owner_id,published from crm.listings order by created_at desc,id` : [],
     (campaigns || reports || section === "listings") ? sql<OpenHouse[]>`select id,slug,listing_id,starts_at,ends_at,published from crm.open_houses order by starts_at desc,id` : [],
     campaigns ? sql<Workspace["propertyVisits"]>`select distinct contact_id,listing_id,open_house_id
-      from crm.inquiries where listing_id is not null` : [],
+      from crm.verified_property_inquiries` : [],
     details ? sql<ContactContext[]>`select i.id,'inquiry' as kind,concat_ws(' · ',i.source,l.title) as label,i.created_at as at
       from crm.inquiries i left join crm.listings l on l.id=i.listing_id where i.contact_id=${contactId ?? null} and i.state in ('new','working')
       union all select d.id,'deal',d.title,d.updated_at from crm.deals d join crm.stages s on s.id=d.stage_id

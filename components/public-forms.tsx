@@ -76,7 +76,7 @@ export function InquiryForm({ business, optInAvailable, property }: { business: 
   return <PublicFrame>
     {status === "done" ? <><span className="public-icon"><Check size={23}/></span><h1>{property?.eventTime ? "You’re checked in" : "Thanks for reaching out"}</h1>
       <p>{business} received your {property?.eventTime ? "check-in" : "inquiry"}.</p>
-      {receipt && <p>If a receipt is available, it will arrive by email.</p>}{confirmation && <p>If confirmation is needed, look for a separate email about updates.</p>}</>
+      {receipt && <p>If a receipt is available, it will arrive by email.{property && " Use the property confirmation link if included."}</p>}{confirmation && <p>If confirmation is needed, look for a separate email about updates.</p>}</>
       : <><span className="public-icon"><Send size={22}/></span><h1>{property?.eventTime ? "Open-house check-in" : property ? property.title : "Contact " + business}</h1>
         {property ? <p>{property.address}{property.eventTime && <><br/>{property.eventTime} · {property.timezone}</>}</p>
           : <p>Tell us about your real estate plans.</p>}
@@ -98,7 +98,7 @@ export function InquiryForm({ business, optInAvailable, property }: { business: 
           {property && !property.eventTime && <label>Preferred showing time <small>Optional · {property.timezone}</small>
             <input name="preferred" type="datetime-local"/></label>}
           <div className="trap" aria-hidden="true"><label>Website<input name="website" tabIndex={-1} autoComplete="off" /></label></div>
-          {optInAvailable && <label className="check-label"><input type="checkbox" name="receipt"/> Email me a receipt for this request.</label>}
+          {optInAvailable && <label className="check-label"><input type="checkbox" name="receipt"/> {property ? "Email me a receipt to confirm my property inquiry." : "Email me a receipt for this request."}</label>}
           {optInAvailable && <label className="check-label"><input type="checkbox" name="optIn" /> Email me occasional updates from {business}.</label>}
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="button primary" disabled={status === "busy"}>{status === "busy" ? "Submitting…" : property?.eventTime ? "Check in" : "Send inquiry"}<ArrowRight size={17}/></button>

@@ -136,6 +136,7 @@ export const action = z.discriminatedUnion("action", [
     ]) }),
   z.object({ action: z.literal("lead.create"), contactId: id, ownerId: id.nullable(), source: name, message: text.min(1), listingId: id.nullable().optional() }),
   z.object({ action: z.literal("lead.update"), id, ownerId: id.nullable(), state: z.enum(["new","working","closed"]), note: text.max(500) }),
+  z.object({ action: z.literal("lead.verifyProperty"), id, evidence: z.string().trim().min(1).max(500) }),
   z.object({ action: z.literal("lead.convert"), id, title: name, stageId: id, amountCents: z.number().int().nonnegative().max(1_000_000_000_000) }),
   z.object({ action: z.literal("listing.save"), id: id.optional(), title: name, address: z.string().trim().min(1).max(300), ownerId: id.nullable(), published: z.boolean() }),
   z.object({ action: z.literal("openHouse.save"), id: id.optional(), listingId: id, startsAt: instant, endsAt: instant, published: z.boolean() }),

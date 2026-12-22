@@ -174,6 +174,7 @@ export async function crmAction(sql: Tx, member: Member, input: Action) {
     case "lead.create":
     case "lead.update":
     case "lead.convert":
+    case "lead.verifyProperty":
       return leadAction(sql, member, input);
     case "contact.consent": {
       requireManager(member);

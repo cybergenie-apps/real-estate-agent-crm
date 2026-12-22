@@ -18,10 +18,11 @@ export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) =>
 }[char] ?? char));
 
 type Token = {
-  purpose: "confirm" | "unsubscribe" | "broadcast" | "permission";
+  purpose: "confirm" | "property" | "unsubscribe" | "broadcast" | "permission";
   contactId?: string; email?: string; issuedAt: number; expiresAt?: number; messageId?: string; fingerprint?: string; change?: string;
-  inquiryId?: string;
+  inquiryId?: string; propertyLabel?: string;
 };
+export const confirmationValidityMs = 48 * 60 * 60 * 1000;
 function sign(data: string) {
   const secret = process.env.APP_LINK_SECRET;
   if (!secret || secret.length < 32) throw new Error("APP_LINK_SECRET must be at least 32 characters.");
@@ -33,12 +34,13 @@ export function makeToken(token: Token) {
   return data + "." + sign(data);
 }
 
-export function readToken(value: string, purpose: Token["purpose"], now = Date.now()): Token {
+export function readToken(value: string, purpose: Token["purpose"] | Token["purpose"][], now = Date.now()): Token {
   if (value.length > 4096) throw new UserError("This link is invalid or expired.");
   const [data, signature, extra] = value.split(".");
   if (!data || !signature || extra !== undefined || !secretEqual(signature, sign(data))) throw new UserError("This link is invalid or expired.");
   const token = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as Token;
-  if (token.purpose !== purpose || (token.expiresAt && token.expiresAt < now)) throw new UserError("This link is invalid or expired.");
+  const matches = Array.isArray(purpose) ? purpose.includes(token.purpose) : token.purpose === purpose;
+  if (!matches || (token.expiresAt !== undefined && token.expiresAt <= now)) throw new UserError("This link is invalid or expired.");
   return token;
 }
 

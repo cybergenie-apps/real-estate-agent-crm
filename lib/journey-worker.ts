@@ -12,7 +12,7 @@ import { calendarDays, localDay, type Settings } from "./schedule";
 type Snapshot = SegmentContact & { opted_in: boolean };
 type JourneyEvent = { id: string; contact_id: string; kind: string; happened_at: Date; superseded: boolean;
   detail: { value?: string; dealId?: string; eligibleAtEntry?: boolean; before?: Snapshot | null; after?: Snapshot;
-    email?: string; inquiredAt?: string; listingId?: string; openHouseId?: string | null } };
+    email?: string; inquiredAt?: string; listingId?: string; openHouseId?: string | null; inquiryId?:string; propertyEvidence?:string } };
 type Enrollment = { id: string; node_id: string; waiting_since: Date | null; due_at: Date; contact_id: string; deal_id: string | null; graph: PublishedGraph };
 
 async function processEntries(sql: Tx, now: Date) {
@@ -38,15 +38,16 @@ async function processEntries(sql: Tx, now: Date) {
         let onEvent = event.detail.eligibleAtEntry !== false && trigger.kind === event.kind
           && (!("value" in trigger) || trigger.value === event.detail.value);
         if (onEvent && trigger.kind === "property.received") {
-          const {email,inquiredAt,listingId,openHouseId} = event.detail;
+          const {email,inquiredAt,listingId,openHouseId,inquiryId,propertyEvidence} = event.detail;
           const scope = journey.graph.property;
-          onEvent = email === contact.email && !!inquiredAt && new Date(inquiredAt) >= journey.activated_at
+          onEvent = propertyEvidence === "email" && !!inquiryId && email === contact.email && !!inquiredAt && new Date(inquiredAt) >= journey.activated_at
             && (scope?.kind === "listing" ? openHouseId === null && scope.id === listingId
-              : scope?.kind === "open-house" && scope.id === openHouseId);
+              : scope?.kind === "open-house" && scope.id === openHouseId)
+            && (await sql`select 1 from crm.verified_property_inquiries where id=${inquiryId} and contact_id=${contact.id} and property_evidence='email'`).length > 0;
         }
         if (onEvent && dealId && !(await sql`select 1 from crm.deals where id=${dealId} and contact_id=${contact.id}
           and stage_id=${event.detail.value ?? null}`).length) continue;
-        if (matches || onEvent) await enroll(sql,journey,journey.graph,contact.id,now,event.id,dealId);
+        if (matches || onEvent) await enroll(sql,journey,journey.graph,contact.id,now,{id:event.id,dealId});
       }
     }
     await sql`update crm.events set processed_at = ${now} where id = ${event.id}`;

@@ -8,6 +8,10 @@ import { workspaceInput,workspaceInstant } from "@/lib/schedule";
 import type { Lead, Workspace } from "@/lib/workspace";
 import { ExportLink, Badge, Dialog, EditorForm, Empty, field, initials, PageHeading, readDate, SearchBox, useOperation } from "./ui";
 
+const propertyEvidenceLabels: Record<NonNullable<Lead["property_evidence"]>,string> = {
+  reported:"Reported association",email:"Email confirmed",member:"Member recorded",manager:"Manager verified",
+};
+
 function OwnerPicker({ data, owner }: { data: Workspace; owner: string | null }) {
   return <label>Assigned to<select name="owner" defaultValue={owner ?? ""}><option value="">Unassigned</option>
     {data.members.filter((person) => person.active || person.id === owner)
@@ -20,7 +24,7 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
   const [filter,setFilter] = useState(query?.showings ? "Showings" : query?.leadId || query?.listingId || query?.eventId ? "All" : "Open");
   const [owner,setOwner] = useState("");
   const [search,setSearch] = useState("");
-  const [modal,setModal] = useState<"new"|"edit"|"convert"|"showing"|null>(null);
+  const [modal,setModal] = useState<"new"|"edit"|"convert"|"showing"|"verify"|null>(null);
   const [selected,setSelected] = useState("");
   const lead = data.leads.find((item) => item.id === selected);
   const person = lead && data.contacts.find((contact) => contact.id === lead.contact_id);
@@ -32,7 +36,7 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
       const current = data.contacts.find((contact) => contact.id === item.contact_id);
       return [current?.name,item.original_email,item.source,item.message].join(" ").toLowerCase().includes(search.toLowerCase());
     });
-  function edit(item: Lead, mode: "edit"|"convert"|"showing") { setSelected(item.id); setModal(mode); }
+  function edit(item: Lead, mode: "edit"|"convert"|"showing"|"verify") { setSelected(item.id); setModal(mode); }
   return <>
     <PageHeading title="Leads" description="Review incoming inquiries, assign follow-up, and convert qualified leads into deals."
       actions={<>{member.role !== "staff" && <ExportLink entity="leads"/>}
@@ -55,7 +59,9 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
         <p className="lead-message">{item.message}</p>
         {item.listing_id && <p>{data.listings.find((property) => property.id === item.listing_id)?.address}
           {item.open_house_id && " · Open-house check-in"}</p>}
-        {(item.visitor_role || item.visitor_has_agent !== null) && <div className="tags">
+        {(item.listing_id || item.visitor_role || item.visitor_has_agent !== null) && <div className="tags">
+          {item.listing_id && <Badge tone={item.property_verified ? "good" : "muted"}>{item.property_evidence === "email" && !item.property_verified
+            ? "Email changed · review needed" : item.property_evidence ? propertyEvidenceLabels[item.property_evidence] : "Verification unknown"}</Badge>}
           {item.visitor_role && <Badge><span className="capital">{item.visitor_role}</span></Badge>}
           {item.visitor_has_agent !== null && <Badge>{item.visitor_has_agent ? "Working with an agent" : "No agent reported"}</Badge>}
         </div>}
@@ -68,6 +74,7 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
             <button className="button small" onClick={() => edit(item,"edit")}>{item.state === "closed" ? "Reopen or edit" : "Assign or update"}</button>
             {item.state !== "closed" && <button className="button small primary" onClick={() => edit(item,"convert")}>Convert to deal</button>}</>}
           {item.listing_id && <button className="button small" onClick={() => edit(item,"showing")}>Manage showing</button>}
+          {item.listing_id && !item.property_verified && member.role !== "staff" && <button className="button small" onClick={() => edit(item,"verify")}>Verify property association</button>}
           <Link className="text-button" href={"/workspace/contacts?contact=" + item.contact_id}>Contact</Link></div>
       </article>;
     })}</div>}
@@ -100,6 +107,13 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
             .map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</optgroup>)}</select></label>
         <label>Value (USD)<input name="amount" type="number" min={0} step=".01"/></label></div>
     </EditorForm></Dialog>}
+    {modal === "verify" && lead && <Dialog title="Verify property association" close={() => setModal(null)}>
+      <EditorForm close={() => setModal(null)} button="Record verification" onSave={(form) =>
+        run({action:"lead.verifyProperty",id:lead.id,evidence:field(form,"evidence")},"Property association verified")}>
+        <p>Record evidence that this contact is associated with the property. Marketing still requires separate permission and approval.</p>
+        <label>Evidence reference<input name="evidence" required maxLength={500}/></label>
+      </EditorForm>
+    </Dialog>}
     {modal === "showing" && lead && <Dialog title="Manage showing" close={() => setModal(null)}>
       <EditorForm close={() => setModal(null)} onSave={(form) => run({action:"showing.save",id:lead.id,
         status:field(form,"status") as NonNullable<Lead["showing_status"]>,

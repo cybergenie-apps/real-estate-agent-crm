@@ -155,6 +155,7 @@ label small { font-weight: 450; }
 .compact-select { display: flex; align-items: center; gap: .38rem; color: var(--muted); }
 .compact-select select { margin: 0; width: auto; max-width: 17rem; font-size: .81rem; }
 .table-scroll { overflow-x: auto; }
+.delivery-table { position: relative; }
 .delivery-table table { min-width: 47rem; }
 .delivery-table :is(.badge,.button,.text-button) { white-space: nowrap; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .82rem; }

@@ -46,6 +46,7 @@ try {
     const [found] = await sql`select id from crm.members where role = 'owner'`;
     if (found) {
       if (found.id !== owner.id) throw new Error("This local database already belongs to a different workspace owner.");
+      await sql`insert into crm.members (id,name,role) values (${manager.id},${manager.name},${manager.role}) on conflict (id) do nothing`;
       return false;
     }
     for (const person of [owner, staff, manager]) await sql`insert into crm.members (id,name,role) values (${person.id},${person.name},${person.role})`;

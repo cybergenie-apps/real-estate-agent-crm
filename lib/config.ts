@@ -20,6 +20,10 @@ export function privacyNoticeUrl() {
   } catch { /* An operator must supply a valid notice URL. */ }
 }
 
+export function authCookieOptions() {
+  return {httpOnly:true,sameSite:"lax" as const,secure:new URL(appOrigin()).protocol === "https:"};
+}
+
 export function demoMode() {
   if (process.env.EMAIL_MODE !== "demo") return false;
   return isLocal(new URL(appOrigin()).hostname) && !!process.env.DATABASE_URL

@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { database } from "./db";
-import { UserError } from "./config";
+import { authCookieOptions, UserError } from "./config";
 
 export type Member = { id: string; name: string; role: "owner" | "manager" | "staff" };
 
@@ -11,6 +11,7 @@ export async function authClient() {
   if (!url || !key) throw new UserError("Complete the Supabase setup before signing in.", 503);
   const jar = await cookies();
   return createServerClient(url, key, {
+    cookieOptions:authCookieOptions(),
     cookies: {
       getAll: () => jar.getAll(),
       setAll: (items) => {
@@ -19,6 +20,11 @@ export async function authClient() {
       },
     },
   });
+}
+
+export async function signOutSession(auth:Pick<Awaited<ReturnType<typeof authClient>>["auth"],"signOut">) {
+  const {error} = await auth.signOut();
+  if (error) throw new UserError("Could not sign out. Try again.",503);
 }
 
 export async function currentMember() {

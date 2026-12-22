@@ -6,7 +6,9 @@ import { graphProblem, firstGraph, matchesSegment, type Graph } from "../lib/dom
 import { cleanHtml, makeToken, mergeTemplate, readToken } from "../lib/content";
 import { classifyReply } from "../lib/resend-events";
 import { readContacts, serializeCsv } from "../lib/csv";
-import { emailMode, privacyNoticeUrl } from "../lib/config";
+import { authCookieOptions, emailMode, privacyNoticeUrl } from "../lib/config";
+import { signOutSession } from "../lib/auth";
+import { AuthError } from "@supabase/supabase-js";
 import { deliver, type Message } from "../lib/outbox";
 
 const config: Settings = { name: "Test", mailing_address: "Synthetic address", timezone: "America/Los_Angeles",
@@ -76,6 +78,22 @@ test("privacy notice accepts only configured HTTPS destinations without credenti
     if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
     else process.env.PRIVACY_NOTICE_URL = previous;
   }
+});
+test("server cookie policy follows the HTTPS app origin", () => {
+  const previous = process.env.APP_URL;
+  try {
+    process.env.APP_URL = "https://crm.example.com";
+    assert.deepEqual(authCookieOptions(),{httpOnly:true,sameSite:"lax",secure:true});
+    process.env.APP_URL = "http://127.0.0.1:4374";
+    assert.deepEqual(authCookieOptions(),{httpOnly:true,sameSite:"lax",secure:false});
+  } finally {
+    if (previous === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = previous;
+  }
+});
+test("sign-out reports provider failure",async () => {
+  await signOutSession({signOut:async()=>({error:null})});
+  await assert.rejects(signOutSession({signOut:async()=>({error:new AuthError("Synthetic provider error")})}),/Could not sign out/);
 });
 test("reply classification keeps automated replies active and isolates mismatched threads", () => {
   const expected = "customer@example.com";

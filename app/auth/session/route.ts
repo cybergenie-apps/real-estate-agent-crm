@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { authClient, currentMember } from "@/lib/auth";
+import { authClient, currentMember, signOutSession } from "@/lib/auth";
 import { checkOrigin, errorResponse, requestText } from "@/lib/http";
 import { appOrigin } from "@/lib/config";
 
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   try {
     checkOrigin(request);
-    await (await authClient()).auth.signOut();
+    await signOutSession((await authClient()).auth);
     return Response.json({ ok: true });
   } catch (error) { return errorResponse(error); }
 }

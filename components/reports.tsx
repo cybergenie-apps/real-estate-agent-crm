@@ -44,12 +44,12 @@ export function Reports({ data, member }: { data: Workspace; member: Member }) {
         </section>
       </div>
       <section className="panel dashboard-panel recent-panel"><header><div><h2>Conversion by listing and open house</h2>
-        <p>Listing totals include open-house visits. Event rows show visits for that open house.</p></div></header>
+        <p>Listing totals include open-house visits. Event rows show visits for that open house. Earlier records may lack property verification evidence.</p></div></header>
         {report.cohorts.length ? <div className="table-scroll"><table><thead><tr><th>Listing</th><th>Group</th><th>Inquiries</th><th>Converted</th><th>Rate</th></tr></thead>
           <tbody>{report.cohorts.map((row) => {
             const listing = data.listings.find((item) => item.id === row.listingId);
             const event = data.openHouses.find((item) => item.id === row.eventId);
-            const query = row.eventId ? "event=" + row.eventId : "listing=" + row.listingId;
+            const query = new URLSearchParams({[row.eventId ? "event" : "listing"]:row.eventId ?? row.listingId,from,to,owner}).toString();
             return <tr key={query}><td><Link href={"/workspace/leads?" + query}>{listing?.title ?? "Listing"}</Link></td>
               <td>{event ? "Open house · " + readDate(event.starts_at,zone,true) : "All listing inquiries"}</td>
               <td>{row.leads}</td><td>{row.converted}</td><td>{percent(row.converted,row.leads)}</td></tr>;

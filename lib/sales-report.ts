@@ -4,15 +4,17 @@ import type { Deal, Lead, Stage } from "./workspace";
 type Count = { leads:number; converted:number };
 type Cohort = Count & { listingId:string; eventId:string|null };
 
+export function inReportPeriod(value:string|null, filter:{from:string;to:string;zone:string}) {
+  if (!value) return false;
+  const day = localDay(new Date(value),filter.zone);
+  return filter.from <= day && day <= filter.to;
+}
+
 export function salesReport(deals: Deal[], leads: Lead[], stages: Stage[],
   filter: { from:string; to:string; owner:string; zone:string }) {
   const byStage = new Map(stages.map((stage) => [stage.id,stage]));
   const owner = (value: string | null) => !filter.owner || (value ?? "unassigned") === filter.owner;
-  const inside = (value: string | null) => {
-    if (!value) return false;
-    const day = localDay(new Date(value),filter.zone);
-    return filter.from <= day && day <= filter.to;
-  };
+  const inside = (value: string | null) => inReportPeriod(value,filter);
   const open = deals.filter((item) => owner(item.owner_id) && byStage.get(item.stage_id)?.outcome === "open");
   const closing = deals.filter((item) => owner(item.owner_id) && inside(item.closed_at));
   const won = closing.filter((item) => byStage.get(item.stage_id)?.outcome === "won");

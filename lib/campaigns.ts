@@ -10,7 +10,7 @@ import { graphProblem, matchesSegment, type Action, type Contact, type Graph, ty
 import { enqueue, enqueueMarketing } from "./outbox";
 import { conditionMatches } from "./journey-conditions";
 import { journal, runAction } from "./journey-runs";
-import { campaignReport } from "./campaign-report";
+import { campaignReport, deliveryReviews } from "./campaign-report";
 import { reviewInbound, replyToInbound, simulateInbound } from "./resend-events";
 import type { Settings } from "./schedule";
 import { broadcastCapacity, releaseUnusedReservations } from "./email-capacity";
@@ -266,6 +266,9 @@ export async function campaignAction(sql: Tx, member: Member, input: Action, now
       return runAction(sql,member,input,now);
     case "campaign.report":
       return campaignReport(sql,input.entity,input.id,input.search,input.page);
+    case "outbox.reviews":
+      requireManager(member);
+      return deliveryReviews(sql,input.search,input.page);
     case "campaign.duplicate": {
       const [row] = input.entity === "journey"
         ? await sql`insert into crm.journeys (name,draft) select left(name,110) || ' (copy)',draft from crm.journeys where id=${input.id} returning id`

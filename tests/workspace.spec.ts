@@ -2,6 +2,8 @@ import { test, expect, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { parse } from "csv-parse/sync";
+import postgres from "postgres";
+import { demoMode } from "../lib/config";
 
 async function signIn(page: Page, email = "owner@cedar.example") {
   await page.goto("/sign-in");
@@ -18,6 +20,12 @@ async function navigate(page: Page, name: string) {
 async function screenshot(page: Page, name: string, fullPage = false) {
   await mkdir("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/" + name + ".png", fullPage, animations: "disabled", style: ".toast { visibility: hidden !important; }" });
+}
+
+async function syntheticDb() {
+  process.loadEnvFile(".env.local");
+  if (!demoMode()) throw new Error("Run this fixture only in the local synthetic workspace.");
+  return postgres(process.env.DATABASE_URL!, {max:1});
 }
 
 test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and approval", async ({ page, request, context }) => {
@@ -468,4 +476,81 @@ test("a mobile open-house visitor becomes a property lead and an approved market
   await navigate(page,"Reports");
   await expect(page.getByRole("heading",{name:"Conversion by listing and open house"})).toBeVisible();
   await expect(page.getByRole("row").filter({hasText:"Maple Court bungalow"}).filter({hasText:/Open house ·/})).toContainText("100%");
+});
+
+test("closed published events and report drilldowns preserve the inquiry cohort", async ({page}) => {
+  const sql = await syntheticDb();
+  const fixture = "Drilldown " + randomUUID().slice(0,8);
+  let owner: string;
+  try {
+    const [staff] = await sql`select id from crm.members where role='staff' limit 1`;
+    owner = staff.id;
+    const [listing] = await sql`insert into crm.listings (title,address,published) values (${fixture},'100 Synthetic Way',true) returning id`;
+    const [event] = await sql`insert into crm.open_houses (listing_id,starts_at,ends_at,published)
+      values (${listing.id},'2026-02-02T16:00:00Z','2026-02-02T18:00:00Z',true) returning id`;
+    for (const [label,createdAt,assigned] of [
+      ["Start","2026-02-02T08:00:00Z",null],["End","2026-02-03T07:59:59Z",null],
+      ["Outside","2026-02-03T08:00:00Z",null],["Assigned","2026-02-02T20:00:00Z",owner],
+    ] as const) {
+      const [contact] = await sql`insert into crm.contacts (name,email) values (${fixture+" "+label},${randomUUID()+"@cedar.example"}) returning id`;
+      await sql`insert into crm.inquiries (contact_id,message,listing_id,open_house_id,created_at,owner_id,state)
+        values (${contact.id},${label},${listing.id},${event.id},${new Date(createdAt)},${assigned},'closed')`;
+    }
+  } finally { await sql.end(); }
+  await signIn(page);
+  await page.goto("/workspace/listings");
+  const listing = page.locator("article").filter({hasText:fixture});
+  await expect(listing.getByText("Closed",{exact:true})).toBeVisible();
+  await expect(listing.getByRole("link",{name:"View check-in"})).toHaveCount(0);
+  await expect(listing.getByRole("link",{name:"Download QR"})).toHaveCount(0);
+  await screenshot(page,"closed-event");
+  await listing.getByRole("link",{name:"View attendees"}).click();
+  await expect(page.locator("article").filter({hasText:fixture})).toHaveCount(4);
+  await page.goto("/workspace/reports");
+  for (const [selected,count] of [["unassigned",2],[owner!,1]] as const) {
+    await page.getByLabel("From",{exact:true}).fill("2026-02-02");
+    await page.getByLabel("Through",{exact:true}).fill("2026-02-02");
+    await page.getByLabel("Owner").selectOption(selected);
+    const cohort = page.getByRole("row").filter({hasText:fixture}).filter({hasText:/Open house ·/});
+    await expect(cohort.getByRole("cell").nth(2)).toHaveText(String(count));
+    await cohort.getByRole("link").click();
+    await expect(page.getByLabel("Inquiry owner")).toHaveValue(selected);
+    await expect(page.locator("article").filter({hasText:fixture})).toHaveCount(count);
+    await expect(page.getByText("Inquiry dates: 2026-02-02 through 2026-02-02",{exact:false})).toBeVisible();
+    await screenshot(page,"report-inquiry-cohort-"+selected.slice(0,6));
+    await page.goto("/workspace/reports");
+  }
+});
+
+test("delivery review can recover unresolved outcomes older than recent history", async ({page}) => {
+  const sql = await syntheticDb();
+  const label = "old-review-" + randomUUID().slice(0,8);
+  try {
+    await sql`insert into crm.outbox (kind,recipient,payload,state,created_at,attempts,first_attempt_at)
+      select 'test',${label} || '-' || n || '@cedar.example',jsonb_build_object('subject','Synthetic outcome'),
+        'review','2000-01-01T00:00:00Z'::timestamptz+n*interval '1 minute',1,'2000-01-01T00:00:00Z'::timestamptz
+      from generate_series(1,26) n`;
+    await sql`insert into crm.outbox (kind,recipient,payload,state,created_at)
+      select 'test','history-' || n || '@cedar.example',jsonb_build_object('subject','Synthetic history'),'simulated',
+        '2001-01-01T00:00:00Z'::timestamptz+n*interval '1 minute' from generate_series(1,501) n`;
+  } finally { await sql.end(); }
+  await signIn(page,"manager@cedar.example");
+  await page.goto("/workspace/campaigns");
+  await page.getByRole("button",{name:"Delivery",exact:true}).click();
+  await expect(page.getByRole("row").filter({hasText:label})).toHaveCount(0);
+  await page.getByRole("button",{name:"Needs review",exact:true}).click();
+  await page.getByRole("searchbox",{name:"Search delivery reviews"}).fill(label);
+  await page.getByRole("button",{name:"Search",exact:true}).click();
+  await expect(page.getByText("26 matching · Page 1",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Next",exact:true}).click();
+  await expect(page.getByText("26 matching · Page 2",{exact:true})).toBeVisible();
+  const oldest = page.getByRole("row").filter({hasText:label+"-1@cedar.example"});
+  await expect(oldest).toBeVisible();
+  await screenshot(page,"delivery-review-page2");
+  await oldest.getByRole("button",{name:"Review outcome"}).click();
+  const dialog = page.getByRole("dialog",{name:"Resolve delivery outcome"});
+  await dialog.getByLabel("I checked the provider’s records.").check();
+  await dialog.getByRole("button",{name:"Record outcome"}).click();
+  await expect(page.getByText("25 matching · Page 1",{exact:true})).toBeVisible();
+  await expect(oldest).toHaveCount(0);
 });

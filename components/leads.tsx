@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Member } from "@/lib/auth";
 import { workspaceInput,workspaceInstant } from "@/lib/schedule";
+import { inReportPeriod } from "@/lib/sales-report";
 import type { Lead, Workspace } from "@/lib/workspace";
 import { ExportLink, Badge, Dialog, EditorForm, Empty, field, initials, PageHeading, readDate, SearchBox, useOperation } from "./ui";
 
@@ -19,10 +20,10 @@ function OwnerPicker({ data, owner }: { data: Workspace; owner: string | null })
 }
 
 export function Leads({ data, member, query }: { data: Workspace; member: Member;
-  query?: { leadId?: string; listingId?: string; eventId?: string; showings?: boolean } }) {
+  query?: { leadId?: string; listingId?: string; eventId?: string; showings?: boolean; cohort?:{from:string;to:string;owner:string} } }) {
   const run = useOperation();
   const [filter,setFilter] = useState(query?.showings ? "Showings" : query?.leadId || query?.listingId || query?.eventId ? "All" : "Open");
-  const [owner,setOwner] = useState("");
+  const [owner,setOwner] = useState(query?.cohort?.owner ?? "");
   const [search,setSearch] = useState("");
   const [modal,setModal] = useState<"new"|"edit"|"convert"|"showing"|"verify"|null>(null);
   const [selected,setSelected] = useState("");
@@ -32,6 +33,7 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
     && (!query?.leadId || item.id === query.leadId)
     && (!query?.listingId || item.listing_id === query.listingId)
     && (!query?.eventId || item.open_house_id === query.eventId)
+    && (!query?.cohort || inReportPeriod(item.created_at,{...query.cohort,zone:data.settings.timezone}))
     && (!owner || (item.owner_id ?? "unassigned") === owner)).filter((item) => {
       const current = data.contacts.find((contact) => contact.id === item.contact_id);
       return [current?.name,item.original_email,item.source,item.message].join(" ").toLowerCase().includes(search.toLowerCase());
@@ -50,6 +52,7 @@ export function Leads({ data, member, query }: { data: Workspace; member: Member
         {data.members.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
       {(query?.leadId || query?.listingId || query?.eventId) && <Link className="text-button" href="/workspace/leads">Clear inquiry filter</Link>}
     </div>
+    {query?.cohort && <p className="notice report-notice">Inquiry dates: {query.cohort.from} through {query.cohort.to} · {data.settings.timezone} · {rows.length} inquiries</p>}
     {!rows.length ? <div className="panel"><Empty>No inquiries in this view.</Empty></div> : <div className="lead-grid">{rows.map((item) => {
       const contact = data.contacts.find((person) => person.id === item.contact_id);
       return <article key={item.id} className="panel lead-card">

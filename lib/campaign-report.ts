@@ -1,5 +1,6 @@
 import type { Tx } from "./db";
 import type { MessageState } from "./outbox";
+import type { DeliveryReviews, EmailView } from "./workspace";
 
 type CampaignKind = "journey" | "broadcast";
 export type Outcome = { id: string; name: string | null; recipient: string; subject: string; state: MessageState;
@@ -12,6 +13,16 @@ type Totals = {
 };
 export type CampaignReport = Totals & { rows: Outcome[]; matching: number; page: number; pageSize: number };
 const pageSize = 25;
+
+export async function deliveryReviews(sql:Tx, search="", page=1): Promise<DeliveryReviews> {
+  const scope = sql`state='review' and strpos(lower(recipient || ' ' || kind || ' ' || coalesce(payload->>'subject','')),${search.toLowerCase()})>0`;
+  const [{matching}] = await sql<{matching:number}[]>`select count(*)::int as matching from crm.outbox where ${scope}`;
+  const current = Math.min(page,Math.max(1,Math.ceil(matching/pageSize)));
+  const rows = await sql<EmailView[]>`select id,contact_id,kind,recipient,state,note,next_at,payload->>'subject' as subject,
+    created_at,opened_at,clicked_at,broadcast_id,provider_id,null as body,null as demo_link
+    from crm.outbox where ${scope} order by created_at desc,id desc limit ${pageSize} offset ${(current-1)*pageSize}`;
+  return {matching,page:current,pageSize,rows};
+}
 
 function campaignScope(sql: Tx, kind: CampaignKind, id: string) {
   return kind === "broadcast" ? sql`o.broadcast_id=${id} and o.kind='broadcast'`

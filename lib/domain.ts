@@ -178,6 +178,7 @@ export const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("inbound.review"), id, stop: z.boolean() }),
   z.object({ action: z.literal("inbound.reply"), id, body: text.min(1), intentId: id.optional() }),
   z.object({ action: z.literal("outbox.resolve"), id, providerId: z.uuid().nullable() }),
+  z.object({ action: z.literal("outbox.reviews"), search:z.string().trim().max(200).optional(),page:z.number().int().min(1).optional() }),
   z.object({ action: z.literal("settings.save"), settings: settingsInput }),
   z.object({ action: z.literal("member.save"), id, name, role: z.enum(["manager", "staff"]), active: z.boolean() }),
   z.object({ action: z.literal("demo.tick") }),

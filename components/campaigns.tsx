@@ -7,7 +7,7 @@ import { Bold, Clock3, Eye, Heading2, Italic, Link2, List, ListOrdered, Mail, Pl
 import { useRef, useState } from "react";
 import type { CustomField } from "@/lib/fields";
 import type { Member } from "@/lib/auth";
-import type { BroadcastView, EmailView, InboundView, Recipient, TemplateView, Workspace } from "@/lib/workspace";
+import type { BroadcastView, DeliveryReviews, EmailView, InboundView, Recipient, TemplateView, Workspace } from "@/lib/workspace";
 import { parseScope, PropertyPicker } from "./property-picker";
 import { CampaignResults } from "./campaign-tools";
 import { JourneyEditor } from "./journey-editor";
@@ -230,23 +230,53 @@ function Delivery({ data, manager }: { data: Workspace; manager: boolean }) {
   const run = useOperation();
   const [filter, setFilter] = useState("");
   const [resolving, setResolving] = useState<EmailView | null>(null);
-  const mail = data.outbox.filter((item) => (item.recipient + " " + item.kind + " " + item.subject + " " + item.state).toLowerCase().includes(filter.toLowerCase()));
+  const [reviewMode,setReviewMode] = useState(false);
+  const [reviews,setReviews] = useState<DeliveryReviews>();
+  const [reviewSearch,setReviewSearch] = useState("");
+  const [busy,setBusy] = useState(false);
+  async function loadReviews(page:number,search:string) {
+    setBusy(true);
+    try {
+      const result = await run<DeliveryReviews>({action:"outbox.reviews",page,search});
+      if (result) { setReviews(result);setReviewSearch(search); }
+    } finally { setBusy(false); }
+  }
+  const mail = reviewMode ? reviews?.rows ?? [] : data.outbox.filter((item) => (item.recipient + " " + item.kind + " " + item.subject + " " + item.state).toLowerCase().includes(filter.toLowerCase()));
   return <><div className="panel table-panel">
-    <div className="table-tools"><SearchBox label="Search delivery history" value={filter} onChange={setFilter}/><span className="table-count">Latest {data.outbox.length} {data.outbox.length === 1 ? "message" : "messages"}</span></div>
+    {manager && <div className="table-tools">
+      <button className={"button small"+(!reviewMode?" primary":"")} aria-pressed={!reviewMode} disabled={busy} onClick={() => {setReviewMode(false);setFilter("");}}>Recent delivery</button>
+      <button className={"button small"+(reviewMode?" primary":"")} aria-pressed={reviewMode} disabled={busy} onClick={() => {
+        setReviewMode(true);setFilter("");void loadReviews(1,"");
+      }}>Needs review</button>
+    </div>}
+    {reviewMode ? <form className="table-tools" onSubmit={(event) => {event.preventDefault();void loadReviews(1,filter);}}>
+      <SearchBox label="Search delivery reviews" value={filter} onChange={setFilter}/>
+      <button className="button small" disabled={busy}>Search</button>
+    </form> : <div className="table-tools"><SearchBox label="Search delivery history" value={filter} onChange={setFilter}/><span className="table-count">Latest {data.outbox.length} {data.outbox.length === 1 ? "message" : "messages"}</span></div>}
+    {busy && reviewMode && <p className="notice" role="status">Loading delivery reviews…</p>}
     {mail.length ? <div className="table-scroll"><table><thead><tr><th>Message</th><th>Recipient</th><th>Delivery</th><th>Queued</th>
       {data.tracking && <th>Engagement</th>}<th><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{mail.map((item) => <tr key={item.id}>
         <td><strong>{item.subject}</strong><small className="capital">{item.kind === "direct" ? "One-to-one" : item.kind}</small></td><td>{item.recipient}</td>
         <td><Status value={item.state}/>{item.note && <small>{item.note}</small>}</td><td>{readDate(item.created_at, data.settings.timezone, true)}</td>
         {data.tracking && <td>{item.kind === "test" ? "—" : [item.opened_at && "Opened", item.clicked_at && "Clicked"].filter(Boolean).join(" · ") || "No events recorded"}</td>}
-        <td>{manager && item.state === "review" && <button className="button small" onClick={() => setResolving(item)}>Review outcome</button>}
+        <td>{manager && item.state === "review" && <button className="button small" disabled={busy} onClick={() => setResolving(item)}>Review outcome</button>}
           {data.mode === "demo" && item.state === "simulated" && ["journey", "broadcast", "reply", "direct"].includes(item.kind) &&
             <button className="button small" onClick={() => run({ action: "demo.reply", id: item.id }, "Incoming reply simulated")}>Simulate reply</button>}
           {item.demo_link && <a className="text-button" href={item.demo_link} target="_blank" rel="noreferrer">{item.kind === "receipt" ? "Open demo property confirmation" : "Open demo confirmation"}</a>}</td>
-      </tr>)}</tbody></table></div> : <Empty>No matching messages.</Empty>}
+      </tr>)}</tbody></table></div> : !busy && <Empty>No matching messages.</Empty>}
+    {reviewMode && reviews && <div className="table-tools">
+      <button className="button small" disabled={busy || reviews.page<=1} onClick={() => loadReviews(reviews.page-1,reviewSearch)}>Previous</button>
+      <span>{reviews.matching} matching · Page {reviews.page}</span>
+      <button className="button small" disabled={busy || reviews.page*reviews.pageSize>=reviews.matching} onClick={() => loadReviews(reviews.page+1,reviewSearch)}>Next</button>
+    </div>}
   </div>
   {resolving && <Dialog title="Resolve delivery outcome" close={() => setResolving(null)}><EditorForm close={() => setResolving(null)}
-    onSave={(form) => run({ action: "outbox.resolve", id: resolving.id, providerId: field(form, "provider") || null }, "Outcome recorded")} button="Record outcome">
+    onSave={async (form) => {
+      const result = await run({ action: "outbox.resolve", id: resolving.id, providerId: field(form, "provider") || null }, "Outcome recorded");
+      if (result && reviewMode) await loadReviews(reviews?.page ?? 1,reviewSearch);
+      return result;
+    }} button="Record outcome">
     <p>Look up the message in Resend first. Enter its provider email ID if it was accepted, or leave the field blank after confirming there is no send to record.</p>
     <label>Verified Resend email ID<input name="provider" defaultValue={resolving.provider_id ?? ""}/></label>
     <label className="check-label"><input type="checkbox" required/> I checked the provider’s records.</label>

@@ -34,10 +34,12 @@ export type BroadcastView = { id: string; name: string; segment_id: string; temp
 export type EmailView = { id: string; contact_id: string | null; kind: MessageKind; recipient: string; subject: string;
   state: MessageState; note: string | null; created_at: string; next_at: string; opened_at: string | null; clicked_at: string | null;
   broadcast_id: string | null; provider_id: string | null; demo_link: string | null; body: string | null };
+export type DeliveryReviews = { rows:EmailView[]; matching:number;page:number;pageSize:number };
 export type InboundView = { id: string; sender: string; contact_id: string; name: string; body: string; subject: string;
   state: "pending"|"matched"|"automatic"|"review"|"ignored"; note: string | null; received_at: string;
   replied_at: string | null; can_reply: boolean };
 export type Workspace = {
+  asOf: number;
   settings: Settings; contacts: ContactView[]; companies: Company[]; stages: Stage[]; deals: Deal[]; tasks: Task[];
   members: (Member & { active: boolean })[]; timeline: TimelineItem[]; segments: Segment[]; templates: TemplateView[];
   journeys: JourneyView[]; broadcasts: BroadcastView[]; outbox: EmailView[]; inbound: InboundView[];
@@ -103,6 +105,6 @@ export const readWorkspace = cache(async (section: Section, contactId?: string):
 
   ]);
   const serializable = { settings: settings[0], contacts, companies, stages, deals, tasks, members, timeline, segments, templates, listings, openHouses, propertyVisits, contactContexts,
-    journeys, broadcasts, outbox, inbound, leads, fields, reviewCount: reviewCount[0].total, mode: emailMode(), tracking: process.env.EMAIL_TRACKING_ENABLED === "true" };
+    journeys, broadcasts, outbox, inbound, leads, fields, reviewCount: reviewCount[0].total, mode: emailMode(), tracking: process.env.EMAIL_TRACKING_ENABLED === "true",asOf:Date.now() };
   return JSON.parse(JSON.stringify(serializable)) as Workspace;
 });

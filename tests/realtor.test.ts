@@ -398,6 +398,28 @@ try {
   const lateReport = await transaction((sql) => campaignReport(sql,"broadcast",late));
   assert.deepEqual([lateReport.missed,lateReport.review,lateReport.simulated],[95,1,0]);
   console.log("Verified shared UTC cap, inbound headroom, reservations, retries, UTC reset, full results, and cutoff.");
+
+  const reviewLabel = "review-fixture-" + suffix;
+  await db`insert into crm.outbox (kind,recipient,payload,state,created_at,first_attempt_at,attempts)
+    select 'test',${reviewLabel} || n || '@crm.test',jsonb_build_object('subject','Synthetic review'),'review',
+      '2000-01-01T00:00:00Z'::timestamptz + n * interval '1 minute','2000-01-01T00:00:00Z'::timestamptz,1
+    from generate_series(1,26) n`;
+  await db`insert into crm.outbox (kind,recipient,payload,state,created_at)
+    select 'test','newer-' || n || '@crm.test',jsonb_build_object('subject','Synthetic history'),'simulated',
+      '2001-01-01T00:00:00Z'::timestamptz + n * interval '1 minute' from generate_series(1,501) n`;
+  const reviewRequest = {action:"outbox.reviews",search:reviewLabel.toUpperCase(),page:1} as const;
+  await assert.rejects(invoke(reviewRequest,now,staff),/manager/);
+  const reviews = await invoke(reviewRequest,now,manager) as {matching:number;page:number;rows:{id:string;recipient:string}[]};
+  assert.deepEqual([reviews.matching,reviews.page,reviews.rows.length],[26,1,25]);
+  const secondPage = await invoke({...reviewRequest,page:2},now,manager) as typeof reviews;
+  assert.equal(secondPage.rows.length,1);
+  const oldest = secondPage.rows[0];
+  assert.equal(oldest.recipient,reviewLabel+"1@crm.test");
+  await assert.rejects(invoke({action:"outbox.resolve",id:oldest.id,providerId:null},now,staff),/manager/);
+  await invoke({action:"outbox.resolve",id:oldest.id,providerId:null},now,manager);
+  assert.deepEqual((await db`select state,attempts,provider_id from crm.outbox where id=${oldest.id}`)[0],{state:"failed",attempts:1,provider_id:null});
+  assert.equal((await invoke({...reviewRequest,page:2},now,manager) as typeof reviews).page,1);
+  console.log("Verified discovery, pagination and authorized resolution of older delivery reviews.");
 } finally {
   await db.end();
 }

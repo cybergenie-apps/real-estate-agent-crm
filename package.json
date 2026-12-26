@@ -8,12 +8,12 @@
     "node": "24.x"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/run-app.mjs dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/run-app.mjs start",
     "lint": "eslint app components lib scripts tests --max-warnings 0",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --import tsx --test tests/unit.test.ts tests/demo-setup.test.ts",
+    "test": "node --import tsx --test tests/unit.test.ts tests/demo-setup.test.ts tests/demo-runtime.test.ts",
     "test:db": "tsx tests/database.test.ts && tsx tests/audit.test.ts && tsx tests/realtor.test.ts",
     "test:e2e": "playwright test",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",

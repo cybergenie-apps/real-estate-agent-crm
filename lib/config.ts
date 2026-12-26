@@ -1,10 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
+import { env } from "node:process";
+import { demoEndpoints, isLocal } from "./demo-profile.mjs";
 
 export class UserError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-export const isLocal = (hostname: string) => ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+export { isLocal };
 
 export function appOrigin() {
   const url = new URL(process.env.APP_URL ?? "http://127.0.0.1:4374");
@@ -13,9 +15,18 @@ export function appOrigin() {
 }
 
 export function demoMode() {
-  if (process.env.EMAIL_MODE !== "demo") return false;
-  return isLocal(new URL(appOrigin()).hostname) && !!process.env.DATABASE_URL
-    && isLocal(new URL(process.env.DATABASE_URL).hostname);
+  return env.EMAIL_MODE === "demo" && !!demoEndpoints(env);
+}
+
+export function requireLocalDemo() {
+  if (env.EMAIL_MODE === "demo" && !demoMode()) throw new Error("Demo mode requires loopback Auth and Postgres.");
+}
+
+export function supabaseAuthSettings() {
+  requireLocalDemo();
+  // Read these on the server at request time so an optimized build cannot freeze the Auth target.
+  const { NEXT_PUBLIC_SUPABASE_URL: url, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key } = env;
+  return url && key ? { url, key } : null;
 }
 
 export function emailMode(): "disabled" | "demo" | "live" {

@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { loadEnvFile } from "node:process";
 import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
 import { crmAction, contactById } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import { action, type Action, type Graph } from "../lib/domain";
-import { demoMode } from "../lib/config";
+import { demoProfileForTests } from "../lib/demo-profile.mjs";
 import { updatePreference, submitInquiry } from "../lib/intake";
 import { runWorker } from "../lib/journey-worker";
 import { deliver } from "../lib/outbox";
 import { handleResendEvent } from "../lib/resend-events";
 
-loadEnvFile(".env.local");
-assert.ok(demoMode(),"Run against the isolated demo database.");
+Object.assign(process.env, demoProfileForTests());
 const sql=database();
 const [owner]=await sql<Member[]>`select id,name,role from crm.members where role='owner'`;
 const [staff]=await sql<Member[]>`select id,name,role from crm.members where role='staff'`;

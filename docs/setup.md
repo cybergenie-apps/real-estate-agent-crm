@@ -25,7 +25,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`. After `npm run check`, set `PLAYWRIGHT_PRODUCTION=1` to run them against the optimized build used by CI.
+The app and tests use the generated demo profile. Clear conflicting shell variables or higher-priority Next.js dotenv values before starting. The app binds to the configured loopback address and port, and the browser suite starts its own app process. The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`. After `npm run check`, set `PLAYWRIGHT_PRODUCTION=1` to run them against the optimized build used by CI.
 
 ## Accounts to set up
 

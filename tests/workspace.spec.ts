@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { parse } from "csv-parse/sync";
 
 async function signIn(page: Page, email = "owner@cedar.example") {
   await page.goto("/sign-in");
@@ -167,8 +168,24 @@ test("staff cannot approve messages and mobile navigation fits", async ({ page, 
   const signedIn = await page.request.post("/api/workspace", { headers: { Origin: baseURL! }, data: { action: "demo.tick" } });
   expect(signedIn.status()).toBe(403);
   expect((await page.request.get("/api/export/contacts")).status()).toBe(403);
+  expect((await page.request.get("/api/export/deals")).status()).toBe(403);
   expect((await page.request.get("/api/export/permission-history")).status()).toBe(403);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("the Deals CSV keeps deals with and without a listing", async ({ page, request }) => {
+  expect((await request.get("/api/export/deals")).status()).toBe(401);
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await page.goto("/workspace/pipeline");
+  const link = page.getByRole("link", { name: "Export CSV", exact: true });
+  const response = await page.request.get((await link.getAttribute("href"))!);
+
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-disposition"]).toContain("real-estate-crm-deals.csv");
+  const rows = parse<Record<string, string>>(await response.text(), { columns: true });
+  expect(rows.find((row) => row.title === "Maple Court buyer search")?.listing).toBe("42 Maple Court, Example City, CA");
+  expect(rows.find((row) => row.title === "First-home search")?.listing).toBe("");
 });
 
 test("CSV mapping supports omitted optional columns and excludes duplicates", async ({ page }) => {

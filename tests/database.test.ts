@@ -4,7 +4,7 @@ import { Webhook } from "svix";
 import { createClient } from "@supabase/supabase-js";
 import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
-import { demoProfileForTests } from "../lib/demo-profile.mjs";
+import { demoProfileForTests } from "../lib/demo-stack.mjs";
 import { makeToken } from "../lib/content";
 import { crmAction } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";

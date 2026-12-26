@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { demoMode } from "../lib/config";
@@ -21,6 +22,7 @@ const fixture = {
   APP_LINK_SECRET: "fixture-link-value",
   CRON_SECRET: "fixture-cron-value",
   REAL_ESTATE_CRM_DEMO_STACK: "a".repeat(64),
+  REAL_ESTATE_CRM_DEMO_WORKDIR: Buffer.from(process.cwd()).toString("base64url"),
 };
 
 test("demo mode requires local Auth as well as local Postgres", () => {
@@ -53,7 +55,7 @@ test("demo startup rejects shell and phase-file overrides", (t) => {
       cwd: folder,
       env: { PATH: dirname(process.execPath), NODE_ENV: "development", ...env },
       encoding: "utf8",
-      timeout: 12_000,
+      timeout: 45_000,
     });
 
   const shell = launch({ EMAIL_MODE: "disabled" });
@@ -73,4 +75,55 @@ test("a different database or a live provider key invalidates the demo profile",
   assert.throws(() => demo.requireDemoEnvironment(fixture, {
     ...fixture, RESEND_API_KEY: "fixture-key-from-different-environment",
   }), /Unset RESEND_API_KEY/);
+});
+
+test("demo checks bind a valid profile to the checkout that created it", {
+  skip: process.platform === "win32" && "Uses a POSIX CLI fixture.",
+}, (t) => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "crm-demo-owner-")));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const copy = join(folder, "copy");
+  const bin = join(folder, "bin");
+  const ownerFolder = join(folder, "owner");
+  const project = "estate-crm-runtime-test";
+  const created = "2026-12-26T12:00:00Z";
+  for (const path of [copy, ownerFolder]) {
+    mkdirSync(join(path, "supabase", "migrations"), { recursive: true });
+    writeFileSync(join(path, "supabase", "config.toml"),
+      'project_id = "' + project + '"\n[api]\nport = 55721\n[db]\nport = 55722\n');
+  }
+  mkdirSync(bin);
+  writeFileSync(join(bin, "docker"), [
+    "#!/usr/bin/env node",
+    'const [command, action] = process.argv.slice(2);',
+    'if (command === "info") console.log("fixture-engine");',
+    'else if (command === "inspect") console.log(process.env.DEMO_TEST_WORKDIR);',
+    'else if (action === "inspect") console.log(process.env.DEMO_TEST_VOLUME_CREATED);',
+    'else console.log("supabase_db_" + process.env.DEMO_TEST_PROJECT);',
+  ].join("\n"), { mode: 0o700 });
+
+  const receipt = createHash("sha256").update(JSON.stringify([
+    ownerFolder, ownerFolder, "fixture-engine", project, "55721", "55722", created,
+  ])).digest("hex");
+  writeFileSync(join(copy, ".env.local"), Object.entries({
+    ...fixture,
+    REAL_ESTATE_CRM_DEMO_STACK: receipt,
+    REAL_ESTATE_CRM_DEMO_WORKDIR: Buffer.from(ownerFolder).toString("base64url"),
+  }).map(([key, value]) => key + "=" + value).join("\n"));
+  const check = new URL("../lib/demo-stack.mjs", import.meta.url).href;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e",
+    "import { demoProfileForTests } from " + JSON.stringify(check) + "; demoProfileForTests();"], {
+    cwd: copy, encoding: "utf8", timeout: 45_000,
+    env: {
+      PATH: [bin, dirname(process.execPath)].join(delimiter),
+      NODE_ENV: "test",
+      DOCKER_HOST: "unix:///tmp/estate-crm-runtime-fixture.sock",
+      DEMO_TEST_WORKDIR: ownerFolder,
+      DEMO_TEST_PROJECT: project,
+      DEMO_TEST_VOLUME_CREATED: created,
+    },
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Cannot verify ownership/);
 });

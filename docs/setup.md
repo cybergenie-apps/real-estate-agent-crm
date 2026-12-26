@@ -14,7 +14,7 @@ Open [http://127.0.0.1:4374](http://127.0.0.1:4374). Select **Sign in as demo ow
 
 The setup script creates a restricted Postgres login and a local `.env.local`. Running it again from the same checkout applies pending local migrations and preserves demo records. `npm run demo:setup -- --reset` replaces the data in a verified demo stack owned by this checkout. A running demo created before ownership checks can be registered by running ordinary setup from its original checkout first. `npx supabase stop` stops this project’s local stack.
 
-If setup reports an unverified stack, return to the checkout that created it. For a separate demo, copy this checkout’s Supabase config and migrations into a separate directory, give the config an unused project ID and unused ports, and set `REAL_ESTATE_CRM_SUPABASE_WORKDIR` to that directory. Stop that stack with `npx supabase --workdir <demo-directory> stop` from the checkout.
+If setup reports an unverified stack, return to the checkout that created it. For a separate demo, start in a separate checkout. Copy its Supabase config and migrations into a dedicated directory, give the config unused ports and an unused lowercase project ID of up to 40 characters starting with a letter or digit, and set `REAL_ESTATE_CRM_SUPABASE_WORKDIR` to that directory. Stop that stack with `npx supabase --workdir <demo-directory> stop` from the checkout.
 
 The first start downloads images and initializes Postgres. If Supabase reports a startup timeout, check that Docker has finished pulling the images and that the project has its own ports. For a fresh disposable fixture on a slow host, use the separate config described above and set `health_timeout = "5m"` under `[db]`. [Supabase local runtime guidance](https://supabase.com/docs/guides/local-development/docker-and-native-runtimes)
 
@@ -27,7 +27,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The app and tests use the generated demo profile. Clear conflicting shell variables or higher-priority Next.js dotenv values before starting. The app binds to the configured loopback address and port, and the browser suite starts its own app process. The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`. After `npm run check`, set `PLAYWRIGHT_PRODUCTION=1` to run them against the optimized build used by CI.
+The app and tests verify the running local stack against the profile generated for this checkout. Clear conflicting shell variables or higher-priority Next.js dotenv values before starting. The app binds to the configured loopback address and port, and the browser suite starts its own app process. The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`. After `npm run check`, set `PLAYWRIGHT_PRODUCTION=1` to run them against the optimized build used by CI.
 
 ## Accounts to set up
 
@@ -58,7 +58,7 @@ Each installation hosts one business. Use a separate Supabase project and deploy
 
 ## Set up Supabase and the owner
 
-1. Create the new Supabase project and wait until it is healthy. Sign in with `npx supabase login`, link it with `npx supabase link --project-ref <project-ref>`, verify the linked project, then run `npx supabase db push`. Use the DB password prompt if required.
+1. Create the new Supabase project and wait until it is healthy. Sign in with `npx supabase login`, link it with `npx supabase link --project-ref <project-ref>`, verify the linked project, then run `npx supabase db push --remote=<project-ref>` with that same project reference. Use the DB password prompt if required.
 2. Open Supabase’s SQL editor as the project database administrator. Create a dedicated runtime login using the group installed by the migration.
 
    ```sql
@@ -80,7 +80,7 @@ Each installation hosts one business. Use a separate Supabase project and deploy
 
 ## Deploy with email disabled
 
-1. Import the repo into the intended Vercel team and use the pinned Node 24 runtime. Set `APP_URL` to the exact HTTPS deployment origin, with no path. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `DATABASE_URL`. Generate two separate secrets of 32 characters or longer for `APP_LINK_SECRET` and `CRON_SECRET`. You can use `openssl rand -hex 32` in a private terminal. Enable **Automatically expose System Environment Variables** on Vercel and scope live email credentials to Production. Vercel uses `CRON_SECRET` to authorize `GET /api/cron/email`. [Vercel system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) · [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs/usage-and-pricing)
+1. Import the repo into the intended Vercel team and use the pinned Node 24 runtime. Set `APP_URL` to the exact HTTPS deployment origin, with no path. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `DATABASE_URL`. Generate two separate secrets of 32 characters or longer for `APP_LINK_SECRET` and `CRON_SECRET`. You can use `openssl rand -hex 32` in a private terminal. Select **Enable access to System Environment Variables** in Vercel and scope live email credentials to Production. Vercel uses `CRON_SECRET` to authorize `GET /api/cron/email`. [Vercel system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) · [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs/usage-and-pricing)
 2. Set `EMAIL_MODE=disabled` before the first deployment. Check sign-in, the public inquiry from an incognito window, member permissions, and the company mailing address and sending window in Settings. Use an isolated Supabase project for any remote preview that needs data. A preview deployment always disables provider email.
 3. Run the migrations before making the deployment the app’s active URL. Project owners can confirm that authorized cron calls report the current email mode and that unauthorized calls return 401. The five-minute schedule may start soon after a production deployment, so keep live secrets scoped to the intended environment.
 

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { demoProfileForTests } from "./lib/demo-profile.mjs";
+import { demoProfileForTests } from "./lib/demo-stack.mjs";
 
 const { origin, port, hostname } = new URL(demoProfileForTests().APP_URL);
 if (process.env.REAL_ESTATE_CRM_PORT && process.env.REAL_ESTATE_CRM_PORT !== port) {

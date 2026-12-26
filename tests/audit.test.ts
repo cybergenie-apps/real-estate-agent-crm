@@ -5,7 +5,7 @@ import { campaignAction } from "../lib/campaigns";
 import { crmAction, contactById } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import { action, type Action, type Graph } from "../lib/domain";
-import { demoProfileForTests } from "../lib/demo-profile.mjs";
+import { demoProfileForTests } from "../lib/demo-stack.mjs";
 import { updatePreference, submitInquiry } from "../lib/intake";
 import { runWorker } from "../lib/journey-worker";
 import { deliver } from "../lib/outbox";

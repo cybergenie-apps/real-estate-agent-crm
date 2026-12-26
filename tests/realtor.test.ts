@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
 import { campaignOutcomes, campaignReport } from "../lib/campaign-report";
-import { demoProfileForTests } from "../lib/demo-profile.mjs";
+import { demoProfileForTests } from "../lib/demo-stack.mjs";
 import { plainMail } from "../lib/content";
 import { crmAction } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";

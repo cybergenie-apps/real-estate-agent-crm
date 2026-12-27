@@ -15,15 +15,16 @@ test("demo setup checks ownership and pins the selected CLI target", {
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const commands = join(root, "node_modules", ".bin");
+  const launcher = join(root, "node_modules", "supabase", "dist", "supabase.js");
   const calls = join(root, "supabase-calls");
   mkdirSync(commands, { recursive: true });
-  mkdirSync(join(root, "supabase"));
+  mkdirSync(dirname(launcher), { recursive: true });
+  mkdirSync(join(root, "supabase", "migrations"), { recursive: true });
   writeFileSync(join(root, "supabase", "config.toml"),
     'project_id = "estate-crm-test"\n[api]\nport = 55721\n[db]\nport = 55722\n');
   writeFileSync(calls, "");
 
-  writeFileSync(join(commands, "supabase"), [
-    "#!/usr/bin/env node",
+  writeFileSync(launcher, [
     'const { appendFileSync } = require("node:fs");',
     'const args = process.argv.slice(2);',
     'const keys = ["SUPABASE_PROJECT_ID", "SUPABASE_API_PORT", "SUPABASE_DB_PORT",',
@@ -32,7 +33,7 @@ test("demo setup checks ownership and pins the selected CLI target", {
     'appendFileSync(process.env.DEMO_TEST_CALLS, JSON.stringify({ args, ...selectors }) + "\\n");',
     'if (args[0] === "status" && process.env.DEMO_TEST_EMPTY !== "1") console.log("{}");',
     "else process.exit(2);",
-  ].join("\n"), { mode: 0o700 });
+  ].join("\n"));
   writeFileSync(join(commands, "docker"), [
     "#!/usr/bin/env node",
     'const target = "supabase_db_estate-crm-test";',
@@ -79,10 +80,14 @@ test("demo setup checks ownership and pins the selected CLI target", {
     assert.match(result.stderr, /verify ownership/i);
   }
 
+  const isolated = join(root, "fresh demo");
+  mkdirSync(join(isolated, "supabase", "migrations"), { recursive: true });
+  writeFileSync(join(isolated, "supabase", "config.toml"), readFileSync(join(root, "supabase", "config.toml")));
   const fresh = spawnSync(process.execPath, [setup], {
     ...options,
     env: { ...options.env,
       DEMO_TEST_EMPTY: "1",
+      REAL_ESTATE_CRM_SUPABASE_WORKDIR: isolated,
       SUPABASE_WORKDIR: join(root, "other-project"),
       SUPABASE_PROJECT_ID: "other-project",
       SUPABASE_DB_PORT: "56782",
@@ -94,9 +99,9 @@ test("demo setup checks ownership and pins the selected CLI target", {
   });
   assert.equal(fresh.error, undefined);
   assert.equal(fresh.status, 1);
-  const commandsUsed = readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const commandsUsed = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const start = commandsUsed.find(({ args }) => args[0] === "start");
-  assert.deepEqual(start?.args.slice(-2), ["--workdir", realpathSync(root)]);
+  assert.deepEqual(start?.args.slice(-2), ["--workdir", realpathSync(isolated)]);
   assert.equal(start?.SUPABASE_PROJECT_ID, "estate-crm-test");
   assert.equal(start?.SUPABASE_DB_PORT, "55722");
   assert.equal(start?.SUPABASE_NETWORK_ID, "supabase_network_estate-crm-test");
@@ -114,7 +119,6 @@ test("demo setup checks ownership and pins the selected CLI target", {
   assert.equal(readFileSync(calls, "utf8"), "");
 
   const shared = join(root, "shared-demo");
-  mkdirSync(join(root, "supabase", "migrations"));
   mkdirSync(join(shared, "supabase", "migrations"), { recursive: true });
   writeFileSync(join(shared, "supabase", "config.toml"), readFileSync(join(root, "supabase", "config.toml")));
   writeFileSync(join(root, ".env.local"), [

@@ -6,7 +6,7 @@ import { demoDatabaseRole, demoProfilePath, localUrl, readDemoFile } from "../li
 import { demoStack, demoTargetMatches, ownershipError } from "../lib/demo-stack.mjs";
 
 const appPort = process.env.REAL_ESTATE_CRM_PORT || "4374";
-if (!/^\d{4,5}$/.test(appPort) || Number(appPort) < 1000 || Number(appPort) > 65535) {
+if (!/^[1-9]\d{3,4}$/.test(appPort) || Number(appPort) > 65535) {
   throw new Error("Set REAL_ESTATE_CRM_PORT to a valid local port.");
 }
 
@@ -18,7 +18,7 @@ if (Object.keys(previous).length && (previous.EMAIL_MODE !== "demo" || !previous
   throw new Error("Move the existing non-demo .env.local before creating a local demo.");
 }
 
-const { cliWorkdir, localEnvironment, cli, getState, volumeReceipt, stackWorkdir, lock } =
+const { checkout, cliWorkdir, localEnvironment, cli, getState, volumeReceipt, stackWorkdir, hasRemainingResources, lock } =
   demoStack(process.env.REAL_ESTATE_CRM_SUPABASE_WORKDIR || ".");
 
 async function verifyLogin(target) {
@@ -39,9 +39,11 @@ async function setup() {
   const receipt = volumeReceipt();
   const runningWorkdir = stackWorkdir();
   const owned = !!receipt && previous.REAL_ESTATE_CRM_DEMO_STACK === receipt;
-  const legacy = !previous.REAL_ESTATE_CRM_DEMO_STACK && !!previousDb && runningWorkdir === cliWorkdir && !reset;
+  // A legacy profile can only be adopted against the checkout’s own running Supabase project.
+  const legacy = !reset && !previous.REAL_ESTATE_CRM_DEMO_STACK && !!previousDb &&
+    cliWorkdir === checkout && runningWorkdir === checkout;
   if ((runningWorkdir !== null && runningWorkdir !== cliWorkdir) ||
-      ((receipt || runningWorkdir !== null) && !owned && !legacy)) throw new Error(ownershipError);
+      (!owned && !legacy && (receipt || runningWorkdir !== null || hasRemainingResources()))) throw new Error(ownershipError);
   if (reset && !owned) throw new Error("Run demo:setup to verify the local demo before resetting it.");
   if (previousDb && !owned && !legacy) {
     throw new Error("This checkout already has a demo profile. Use a separate checkout for a separate stack.");

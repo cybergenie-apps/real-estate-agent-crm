@@ -12,13 +12,15 @@ npm run dev -- --hostname 127.0.0.1 --port 4374
 
 Open [http://127.0.0.1:4374](http://127.0.0.1:4374). Select **Sign in as demo owner** to enter the workspace. The staff demo is `staff@cedar.example` with password `Cedar-demo-only-2026`. The local Supabase API is on port 55721 and Postgres is on 55722. Keep the app origin the same when opening it and testing forms. Set `REAL_ESTATE_CRM_PORT` before setup and change the dev port together if 4374 is taken.
 
-The setup script creates a restricted Postgres login and a local `.env.local`. Running it again from the same checkout applies pending local migrations and preserves demo records. `npm run demo:setup -- --reset` replaces the data in a verified demo stack owned by this checkout. A running demo created before ownership checks can be registered by running ordinary setup from its original checkout first. `npx supabase stop` stops this project’s local stack.
+The setup script creates a restricted Postgres login and a local `.env.local`. Running it again from the same checkout applies pending local migrations and preserves demo records. `npm run demo:setup -- --reset` replaces the data in a verified demo stack owned by this checkout. If an older demo is still running and uses its original checkout’s Supabase config, run ordinary setup from that checkout to register it. `npx supabase stop` stops this project’s local stack.
 
 If setup reports an unverified stack, return to the checkout that created it. For a separate demo, start in a separate checkout. Copy its Supabase config and migrations into a dedicated directory, give the config unused ports and an unused lowercase project ID of up to 40 characters starting with a letter or digit, and set `REAL_ESTATE_CRM_SUPABASE_WORKDIR` to that directory. Stop that stack with `npx supabase --workdir <demo-directory> stop` from the checkout.
 
-The first start downloads images and initializes Postgres. If Supabase reports a startup timeout, check that Docker has finished pulling the images and that the project has its own ports. For a fresh disposable fixture on a slow host, use the separate config described above and set `health_timeout = "5m"` under `[db]`. [Supabase local runtime guidance](https://supabase.com/docs/guides/local-development/docker-and-native-runtimes)
+The first start downloads images and initializes Postgres. If Supabase reports a startup timeout, check that Docker has finished pulling the images and that the project has its own ports. For a fresh disposable fixture on a slow host, use the separate config described above and set `health_timeout = "5m"` under `[db]`. If Storage is the service timing out, set `enabled = false` under `[storage]` in the disposable config. The demo uses Postgres, Auth, and the Data API. [Supabase local runtime guidance](https://supabase.com/docs/guides/local-development/docker-and-native-runtimes)
 
 Choose **Campaigns → Run email simulator** to process due mail and see its result in Delivery. The demo uses local Auth and the same database queue, journey logic, and reply matching as live mode. Provider calls are simulated. If you opt in on the public inquiry form, the simulator exposes the confirmation link under Delivery.
+
+Stop the development server before running the browser tests. Leave Supabase running so Playwright can start its own app server against the fixture.
 
 ```sh
 npm run check

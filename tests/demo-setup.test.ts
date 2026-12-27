@@ -26,8 +26,8 @@ test("demo setup checks ownership and pins the selected CLI target", {
     "#!/usr/bin/env node",
     'const { appendFileSync } = require("node:fs");',
     'const args = process.argv.slice(2);',
-    'const { SUPABASE_PROJECT_ID, SUPABASE_API_PORT, SUPABASE_DB_PORT, SUPABASE_SERVICES_HOSTNAME } = process.env;',
-    'appendFileSync(process.env.DEMO_TEST_CALLS, JSON.stringify({ args, SUPABASE_PROJECT_ID, SUPABASE_API_PORT, SUPABASE_DB_PORT, SUPABASE_SERVICES_HOSTNAME }) + "\\n");',
+    'const { SUPABASE_PROJECT_ID, SUPABASE_API_PORT, SUPABASE_DB_PORT, SUPABASE_NETWORK_ID, SUPABASE_SERVICES_HOSTNAME } = process.env;',
+    'appendFileSync(process.env.DEMO_TEST_CALLS, JSON.stringify({ args, SUPABASE_PROJECT_ID, SUPABASE_API_PORT, SUPABASE_DB_PORT, SUPABASE_NETWORK_ID, SUPABASE_SERVICES_HOSTNAME }) + "\\n");',
     'if (args[0] === "status" && process.env.DEMO_TEST_EMPTY !== "1") console.log("{}");',
     "else process.exit(2);",
   ].join("\n"), { mode: 0o700 });
@@ -37,7 +37,12 @@ test("demo setup checks ownership and pins the selected CLI target", {
     'const [command, action] = process.argv.slice(2);',
     'if (command === "info") console.log("fixture-engine");',
     'else if (command === "inspect") console.log(process.cwd());',
-    'else if (action === "ls") { if (process.env.DEMO_TEST_EMPTY !== "1") console.log(target); }',
+    'else if (action === "ls") {',
+    '  if (process.env.DEMO_TEST_EMPTY !== "1") console.log(target);',
+    '  if (process.env.DEMO_TEST_LEFTOVER === "1" && command === "volume" && process.argv.includes("name=supabase_storage_estate-crm-test")) {',
+    '    console.log("supabase_storage_estate-crm-test");',
+    '  }',
+    '}',
     'else if (action === "inspect") console.log("2026-12-26T12:00:00Z");',
     "else process.exit(2);",
   ].join("\n"), { mode: 0o700 });
@@ -57,6 +62,13 @@ test("demo setup checks ownership and pins the selected CLI target", {
     timeout: 45_000,
   };
 
+  const invalidPort = spawnSync(process.execPath, [setup], {
+    ...options,
+    env: { ...options.env, REAL_ESTATE_CRM_PORT: "04374" },
+  });
+  assert.equal(invalidPort.status, 1);
+  assert.match(invalidPort.stderr, /valid local port/);
+
   for (const args of [[], ["--reset"]]) {
     const result = spawnSync(process.execPath, [setup, ...args], options);
     assert.equal(result.error, undefined);
@@ -72,6 +84,7 @@ test("demo setup checks ownership and pins the selected CLI target", {
       SUPABASE_WORKDIR: join(root, "other-project"),
       SUPABASE_PROJECT_ID: "other-project",
       SUPABASE_DB_PORT: "56782",
+      SUPABASE_NETWORK_ID: "other-network",
       SUPABASE_API_PORT: "56781",
       SUPABASE_SERVICES_HOSTNAME: "other.example.invalid",
     },
@@ -83,6 +96,35 @@ test("demo setup checks ownership and pins the selected CLI target", {
   assert.deepEqual(start?.args.slice(-2), ["--workdir", realpathSync(root)]);
   assert.equal(start?.SUPABASE_PROJECT_ID, "estate-crm-test");
   assert.equal(start?.SUPABASE_DB_PORT, "55722");
+  assert.equal(start?.SUPABASE_NETWORK_ID, "supabase_network_estate-crm-test");
   assert.equal(start?.SUPABASE_API_PORT, "55721");
   assert.equal(start?.SUPABASE_SERVICES_HOSTNAME, "127.0.0.1");
+
+  writeFileSync(calls, "");
+  const partialStack = spawnSync(process.execPath, [setup], {
+    ...options,
+    env: { ...options.env, DEMO_TEST_EMPTY: "1", DEMO_TEST_LEFTOVER: "1" },
+  });
+  assert.equal(partialStack.status, 1);
+  assert.match(partialStack.stderr, /verify ownership/i);
+  assert.equal(readFileSync(calls, "utf8"), "");
+
+  const shared = join(root, "shared-demo");
+  mkdirSync(join(root, "supabase", "migrations"));
+  mkdirSync(join(shared, "supabase", "migrations"), { recursive: true });
+  writeFileSync(join(shared, "supabase", "config.toml"), readFileSync(join(root, "supabase", "config.toml")));
+  writeFileSync(join(root, ".env.local"), [
+    "EMAIL_MODE=demo",
+    "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:55721",
+    "DATABASE_URL=postgresql://sales_crm_local:" + "a".repeat(64) + "@127.0.0.1:55722/postgres",
+  ].join("\n"));
+  writeFileSync(calls, "");
+  const legacyCopy = spawnSync(process.execPath, [setup], {
+    ...options,
+    env: { ...options.env, REAL_ESTATE_CRM_SUPABASE_WORKDIR: shared },
+  });
+  assert.equal(legacyCopy.error, undefined);
+  assert.equal(legacyCopy.status, 1);
+  assert.match(legacyCopy.stderr, /verify ownership/i);
+  assert.equal(readFileSync(calls, "utf8"), "");
 });

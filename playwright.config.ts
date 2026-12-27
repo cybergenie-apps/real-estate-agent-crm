@@ -1,8 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
+import { demoProfileForTests } from "./lib/demo-stack.mjs";
 
-const port = Number(process.env.REAL_ESTATE_CRM_PORT ?? 4374);
+const { origin, port, hostname } = new URL(demoProfileForTests().APP_URL);
+if (process.env.REAL_ESTATE_CRM_PORT && process.env.REAL_ESTATE_CRM_PORT !== port) {
+  throw new Error("REAL_ESTATE_CRM_PORT does not match the demo profile in .env.local.");
+}
 const server = process.env.PLAYWRIGHT_PRODUCTION === "1" ? "start" : "dev";
-const origin = "http://127.0.0.1:" + port;
 
 export default defineConfig({
   testDir: "./tests", testMatch: "**/*.spec.ts", fullyParallel: false, workers: 1, retries: 0,
@@ -14,8 +17,8 @@ export default defineConfig({
     channel: process.env.PLAYWRIGHT_CHROME === "1" ? "chrome" : undefined, trace: "retain-on-failure", screenshot: "only-on-failure",
   },
   webServer: {
-    command: "npm run " + server + " -- --hostname 127.0.0.1 --port " + port,
-    url: origin + "/sign-in", reuseExistingServer: !process.env.CI, timeout: 120_000,
+    command: "npm run " + server + " -- --hostname " + hostname + " --port " + port,
+    url: origin + "/sign-in", reuseExistingServer: false, timeout: 120_000,
     env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
   },
 });

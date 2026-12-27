@@ -1,16 +1,15 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { database } from "./db";
-import { UserError } from "./config";
+import { supabaseAuthSettings, UserError } from "./config";
 
 export type Member = { id: string; name: string; role: "owner" | "manager" | "staff" };
 
 export async function authClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key) throw new UserError("Complete the Supabase setup before signing in.", 503);
+  const settings = supabaseAuthSettings();
+  if (!settings) throw new UserError("Complete the Supabase setup before signing in.", 503);
   const jar = await cookies();
-  return createServerClient(url, key, {
+  return createServerClient(settings.url, settings.key, {
     cookies: {
       getAll: () => jar.getAll(),
       setAll: (items) => {
@@ -22,7 +21,7 @@ export async function authClient() {
 }
 
 export async function currentMember() {
-  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) return null;
+  if (!supabaseAuthSettings()) return null;
   const auth = await authClient();
   const { data, error } = await auth.auth.getUser();
   if (error || !data.user) return null;

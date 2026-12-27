@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { loadEnvFile } from "node:process";
 import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
 import { campaignOutcomes, campaignReport } from "../lib/campaign-report";
-import { demoMode } from "../lib/config";
+import { demoProfileForTests } from "../lib/demo-stack.mjs";
 import { plainMail } from "../lib/content";
 import { crmAction } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
@@ -15,8 +14,7 @@ import { planWork, runWorker } from "../lib/journey-worker";
 import { claimMessage, deliver, enqueue, finishMessage } from "../lib/outbox";
 import { handleResendEvent } from "../lib/resend-events";
 
-loadEnvFile(".env.local");
-assert.ok(demoMode(),"Use the isolated synthetic workspace.");
+Object.assign(process.env, demoProfileForTests());
 const db = database();
 const [owner] = await db<Member[]>`select id,name,role from crm.members where role='owner'`;
 const [staff] = await db<Member[]>`select id,name,role from crm.members where role='staff'`;

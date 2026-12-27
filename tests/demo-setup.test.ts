@@ -26,8 +26,10 @@ test("demo setup checks ownership and pins the selected CLI target", {
     "#!/usr/bin/env node",
     'const { appendFileSync } = require("node:fs");',
     'const args = process.argv.slice(2);',
-    'const { SUPABASE_PROJECT_ID, SUPABASE_API_PORT, SUPABASE_DB_PORT, SUPABASE_NETWORK_ID, SUPABASE_SERVICES_HOSTNAME } = process.env;',
-    'appendFileSync(process.env.DEMO_TEST_CALLS, JSON.stringify({ args, SUPABASE_PROJECT_ID, SUPABASE_API_PORT, SUPABASE_DB_PORT, SUPABASE_NETWORK_ID, SUPABASE_SERVICES_HOSTNAME }) + "\\n");',
+    'const keys = ["SUPABASE_PROJECT_ID", "SUPABASE_API_PORT", "SUPABASE_DB_PORT",',
+    '  "SUPABASE_NETWORK_ID", "SUPABASE_SERVICES_HOSTNAME", "SUPABASE_CLI_BINARY_OVERRIDE"];',
+    'const selectors = Object.fromEntries(keys.map((key) => [key, process.env[key]]));',
+    'appendFileSync(process.env.DEMO_TEST_CALLS, JSON.stringify({ args, ...selectors }) + "\\n");',
     'if (args[0] === "status" && process.env.DEMO_TEST_EMPTY !== "1") console.log("{}");',
     "else process.exit(2);",
   ].join("\n"), { mode: 0o700 });
@@ -85,6 +87,7 @@ test("demo setup checks ownership and pins the selected CLI target", {
       SUPABASE_PROJECT_ID: "other-project",
       SUPABASE_DB_PORT: "56782",
       SUPABASE_NETWORK_ID: "other-network",
+      SUPABASE_CLI_BINARY_OVERRIDE: join(root, "other-supabase-binary"),
       SUPABASE_API_PORT: "56781",
       SUPABASE_SERVICES_HOSTNAME: "other.example.invalid",
     },
@@ -97,6 +100,7 @@ test("demo setup checks ownership and pins the selected CLI target", {
   assert.equal(start?.SUPABASE_PROJECT_ID, "estate-crm-test");
   assert.equal(start?.SUPABASE_DB_PORT, "55722");
   assert.equal(start?.SUPABASE_NETWORK_ID, "supabase_network_estate-crm-test");
+  assert.equal(start?.SUPABASE_CLI_BINARY_OVERRIDE, undefined);
   assert.equal(start?.SUPABASE_API_PORT, "55721");
   assert.equal(start?.SUPABASE_SERVICES_HOSTNAME, "127.0.0.1");
 
